@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#C83E37" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>Nihongo 360 — โปรแกรมฝึกภาษาญี่ปุ่นรายวัน (0 → เที่ยวญี่ปุ่น + N5–N4)</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar" aria-label="เมนูหลัก">
+      <div class="brand">
+        <div class="brand-mark">日</div>
+        <div>
+          <div class="brand-title">Nihongo 360</div>
+          <div class="brand-sub">0 → เที่ยวญี่ปุ่น &amp; N5–N4</div>
+        </div>
+      </div>
+
+      <div class="sidebar-stats">
+        <div class="mini-stat">
+          <span class="mini-label">นับถอยหลังทริป</span>
+          <strong id="side-countdown">-- วัน</strong>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">ต่อเนื่อง (Streak)</span>
+          <strong id="side-streak">0 วัน</strong>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-btn active" data-view="today">
+          <span class="nav-ico">📅</span><span>ฝึกวันนี้ (รายวัน)</span>
+        </button>
+        <button class="nav-btn" data-view="roadmap">
+          <span class="nav-ico">🗺️</span><span>แผน 360 วัน</span>
+        </button>
+        <button class="nav-btn" data-view="srs">
+          <span class="nav-ico">🃏</span><span>ทบทวน SRS</span>
+          <span class="badge" id="nav-due-badge">0</span>
+        </button>
+        <button class="nav-btn" data-view="lab">
+          <span class="nav-ico">✍️</span><span>อักษร &amp; คันจิ</span>
+        </button>
+        <button class="nav-btn" data-view="travel">
+          <span class="nav-ico">✈️</span><span>เที่ยวญี่ปุ่นจริง</span>
+        </button>
+        <button class="nav-btn" data-view="sync">
+          <span class="nav-ico">📱</span><span>ซิงก์มือถือ &amp; ตั้งค่า</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sync-pill" id="sync-status-pill" title="สถานะการซิงก์ข้ามเครื่อง">
+          <span class="sync-dot"></span>
+          <span id="sync-status-text">พร้อมใช้งาน</span>
+        </div>
+        <div class="quick-toggles">
+          <button class="ghost-btn small" id="toggle-romaji-side" title="เปิด/ปิดคำอ่านโรมาจิ">Romaji: เปิด</button>
+          <button class="ghost-btn small" id="toggle-theme-side" title="สลับโหมดมืด/สว่าง">🌙</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <div class="main-wrap">
+      <!-- Mobile Header -->
+      <header class="mobile-header">
+        <div class="mobile-brand">
+          <span class="brand-mark small">日</span>
+          <div>
+            <div class="brand-title">Nihongo 360</div>
+            <div class="mobile-sub" id="mobile-sync-text">กำลังโหลด...</div>
+          </div>
+        </div>
+        <div class="mobile-actions">
+          <button class="icon-btn" id="toggle-romaji-mobile" title="เปิด/ปิดโรมาจิ">Aa</button>
+          <button class="icon-btn" id="toggle-theme-mobile" title="สลับธีม">🌙</button>
+          <button class="icon-btn" data-view="sync" title="ซิงก์ข้ามเครื่อง">📱</button>
+        </div>
+      </header>
+
+      <main id="app-content" class="content" tabindex="-1">
+        <!-- Dynamic view rendered by app.js -->
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Tab Bar -->
+    <nav class="bottom-nav" aria-label="เมนูมือถือ">
+      <button class="tab-btn active" data-view="today">
+        <span>📅</span><small>วันนี้</small>
+      </button>
+      <button class="tab-btn" data-view="roadmap">
+        <span>🗺️</span><small>360 วัน</small>
+      </button>
+      <button class="tab-btn" data-view="srs">
+        <span>🃏</span><small>ทบทวน</small>
+      </button>
+      <button class="tab-btn" data-view="lab">
+        <span>✍️</span><small>อักษร</small>
+      </button>
+      <button class="tab-btn" data-view="travel">
+        <span>✈️</span><small>เที่ยว</small>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

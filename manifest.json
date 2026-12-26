@@ -1,0 +1,19 @@
+{
+  "name": "Nihongo 360 — ฝึกภาษาญี่ปุ่นรายวัน",
+  "short_name": "Nihongo 360",
+  "description": "โปรแกรมฝึกภาษาญี่ปุ่นรายวัน 360 วัน จากศูนย์สู่เที่ยวญี่ปุ่นคล่องและพื้นฐาน JLPT N5-N4 พร้อมซิงก์ข้ามเครื่อง",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#C83E37",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

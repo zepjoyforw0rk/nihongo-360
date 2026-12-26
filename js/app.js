@@ -1,0 +1,1549 @@
+import { HIRAGANA, KATAKANA, DAKUTEN_NOTES } from './data/kana.js';
+import { KANJI_LIST } from './data/kanji.js';
+import { TRAVEL_SCENARIOS } from './data/travel.js';
+import { PHASES, getDayLesson, getSrsItemsUpToDay } from './data/curriculum.js';
+import { reviewCard, getDueCards, getSrsStats } from './srs.js';
+import { initAudio, speakJapanese, playShadowingSequence, stopSpeaking } from './audio.js';
+import { WritingCanvas } from './canvas.js';
+import { generateQrSvg } from './qrcode.js';
+import {
+  loadLocalState,
+  saveLocalState,
+  loadCloudConfig,
+  saveCloudConfig,
+  createCloudPairingUrl,
+  consumeCloudPairingHash,
+  SyncManager,
+  computeStreak,
+  getTodayDateKey,
+  createInitialState,
+} from './sync.js';
+
+const syncManager = new SyncManager();
+let state = loadLocalState();
+let currentView = 'today';
+
+// Transient UI states
+let quizAnswers = {};
+let srsQueue = [];
+let srsFlipped = false;
+let srsFilter = 'all';
+let labTab = 'hiragana';
+let labSelectedChar = HIRAGANA[0];
+let kanjiFilter = 'ทั้งหมด';
+let travelQuery = '';
+let roadmapPhaseFilter = 0; // 0 = all
+let showCloudPairQr = false;
+
+// Timer state
+let timerInterval = null;
+let timerSeconds = 0;
+let timerRunning = false;
+let activeCanvas = null;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function daysUntilTrip() {
+  const target = new Date(`${state.settings.tripDate || '2027-12-15'}T00:00:00`);
+  const now = new Date();
+  const diff = Math.ceil((target - now) / (1000 * 60 * 60 * 24));
+  return Math.max(0, diff);
+}
+
+function applyTheme() {
+  const theme = state.settings.theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', theme);
+  const icon = theme === 'dark' ? '☀️' : '🌙';
+  const sBtn = document.getElementById('toggle-theme-side');
+  const mBtn = document.getElementById('toggle-theme-mobile');
+  if (sBtn) sBtn.textContent = icon;
+  if (mBtn) mBtn.textContent = icon;
+  if (activeCanvas) activeCanvas.render();
+}
+
+function updateRomajiButtons() {
+  const on = state.settings.showRomaji !== false;
+  const sBtn = document.getElementById('toggle-romaji-side');
+  const mBtn = document.getElementById('toggle-romaji-mobile');
+  if (sBtn) sBtn.textContent = on ? 'Romaji: เปิด' : 'Romaji: ปิด';
+  if (mBtn) {
+    mBtn.style.borderColor = on ? 'var(--accent)' : 'var(--border)';
+    mBtn.style.color = on ? 'var(--accent)' : 'var(--muted)';
+  }
+}
+
+function updateChromeStats() {
+  const cd = document.getElementById('side-countdown');
+  const st = document.getElementById('side-streak');
+  const badge = document.getElementById('nav-due-badge');
+  if (cd) cd.textContent = `${daysUntilTrip()} วัน`;
+  if (st) st.textContent = `${computeStreak(state.studyLog)} วัน 🔥`;
+
+  const maxLearned = Math.max(state.currentDay, ...(state.completedDays || [1]));
+  const items = getSrsItemsUpToDay(maxLearned);
+  const stats = getSrsStats(items, state.srs);
+  if (badge) badge.textContent = String(stats.dueCount);
+}
+
+async function persistAndSync() {
+  state = await syncManager.pushState(state);
+  updateChromeStats();
+}
+
+function logStudyMinutes(mins = 5) {
+  const key = getTodayDateKey();
+  state.studyLog[key] = (Number(state.studyLog[key]) || 0) + mins;
+}
+
+function setView(viewName) {
+  stopSpeaking();
+  currentView = viewName;
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === viewName);
+  });
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function formatTimer(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function toggleTimer() {
+  if (timerRunning) {
+    clearInterval(timerInterval);
+    timerRunning = false;
+  } else {
+    timerRunning = true;
+    timerInterval = setInterval(() => {
+      timerSeconds += 1;
+      const el = document.getElementById('session-timer-val');
+      if (el) el.textContent = formatTimer(timerSeconds);
+      if (timerSeconds > 0 && timerSeconds % 60 === 0) {
+        logStudyMinutes(1);
+        persistAndSync();
+      }
+    }, 1000);
+  }
+  const btn = document.getElementById('timer-toggle-btn');
+  if (btn) btn.textContent = timerRunning ? 'พัก' : 'เริ่มจับเวลา';
+}
+
+// ==========================================
+// VIEW 1: TODAY'S DAILY ROUTINE
+// ==========================================
+function renderTodayView() {
+  const lesson = getDayLesson(state.currentDay);
+  const checks = state.dailyChecks[lesson.day] || {};
+  const isCompleted = state.completedDays.includes(lesson.day);
+  const mode = state.settings.dailyMode || 'standard';
+  const totalMins = lesson.blocks.reduce(
+    (sum, b) => sum + (mode === 'express' ? b.expressMin : b.standardMin),
+    0
+  );
+  const showRomaji = state.settings.showRomaji !== false;
+  const pct = Math.round((state.completedDays.length / 360) * 100);
+
+  return `
+    <section class="hero-card">
+      <div class="hero-top">
+        <div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <span class="pill">Day ${lesson.day} / 360 • สัปดาห์ ${lesson.week} (เดือน ${lesson.month})</span>
+            <span class="pill indigo">${escapeHtml(lesson.phase.level)}</span>
+            ${lesson.isReviewDay ? '<span class="pill amber">วันทบทวนประจำสัปดาห์</span>' : ''}
+            ${isCompleted ? '<span class="pill matcha">✓ เรียนจบวันแล้ว</span>' : ''}
+          </div>
+          <h1>${escapeHtml(lesson.title)}</h1>
+          <div class="muted">${escapeHtml(lesson.subtitle)}</div>
+        </div>
+        <div style="text-align:right;">
+          <div class="muted" style="font-size:12px;">ความคืบหน้ารวม ${state.completedDays.length}/360 วัน (${pct}%)</div>
+          <div class="progress-track" style="width:170px;margin:6px 0 0 auto;">
+            <div class="progress-fill" style="width:${pct}%"></div>
+          </div>
+        </div>
+      </div>
+
+      ${
+        lesson.milestone
+          ? `<div class="tip-box" style="margin-top:12px;border-left-color:var(--matcha);background:var(--matcha-soft);">
+              🏆 <strong>หมุดหมายสำคัญวันนี้:</strong> ${escapeHtml(lesson.milestone)}
+            </div>`
+          : ''
+      }
+
+      <div class="day-controls">
+        <div class="day-nav-group">
+          <button class="ghost-btn small" id="prev-day-btn" ${lesson.day <= 1 ? 'disabled' : ''}>◀ วันก่อน</button>
+          <button class="ghost-btn small" id="jump-today-map">เลือกวัน</button>
+          <button class="ghost-btn small" id="next-day-btn" ${lesson.day >= 360 ? 'disabled' : ''}>วันถัดไป ▶</button>
+        </div>
+
+        <div class="day-nav-group">
+          <button class="ghost-btn small ${mode === 'standard' ? 'active' : ''}" data-mode="standard">ปกติ (${lesson.blocks.reduce((s, b) => s + b.standardMin, 0)} นาที)</button>
+          <button class="ghost-btn small ${mode === 'express' ? 'active' : ''}" data-mode="express">วันยุ่ง (${lesson.blocks.reduce((s, b) => s + b.expressMin, 0)} นาที)</button>
+        </div>
+
+        <div class="timer-box">
+          <span class="timer-display" id="session-timer-val">${formatTimer(timerSeconds)}</span>
+          <button class="btn small" id="timer-toggle-btn">${timerRunning ? 'พัก' : 'เริ่มจับเวลา'}</button>
+          <button class="ghost-btn small" id="timer-reset-btn" title="รีเซ็ตเวลา">↺</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 Daily Study Blocks -->
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <h2 style="margin:0;">⏱️ แผนฝึกวันนี้ (~${totalMins} นาที)</h2>
+        <button class="btn small matcha" id="complete-day-btn">
+          ${isCompleted ? '✓ บันทึกจบวันแล้ว (ไปวันถัดไป →)' : '✓ ทำครบแล้ว จบวันนี้!'}
+        </button>
+      </div>
+      <div class="checklist">
+        ${lesson.blocks
+          .map((b) => {
+            const done = Boolean(checks[b.id]);
+            const mins = mode === 'express' ? b.expressMin : b.standardMin;
+            return `
+              <label class="check-item ${done ? 'done' : ''}">
+                <input type="checkbox" data-block-check="${b.id}" ${done ? 'checked' : ''} />
+                <div>
+                  <div style="font-weight:600;font-size:14px;">${escapeHtml(b.name)} <span class="muted">(${mins} นาที)</span></div>
+                  <div class="muted" style="font-size:12.5px;">${escapeHtml(b.desc)}</div>
+                </div>
+              </label>
+            `;
+          })
+          .join('')}
+      </div>
+      <div class="tip-box">💡 <strong>ทิปส์ประจำวัน:</strong> ${escapeHtml(lesson.focusTip)}</div>
+    </section>
+
+    ${
+      lesson.kanaItems.length > 0
+        ? `
+      <section class="card">
+        <h2>🔤 ตัวอักษรประจำวัน (แตะเพื่อฟังเสียง)</h2>
+        <div class="kana-grid">
+          ${lesson.kanaItems
+            .map(
+              (k) => `
+            <div class="kana-card" data-speak="${escapeHtml(k.char)}" data-pick-canvas="${escapeHtml(k.char)}">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="kana-big jp">${escapeHtml(k.char)}</span>
+                <span class="pill">${escapeHtml(k.th)} ${showRomaji ? `(${escapeHtml(k.romaji)})` : ''}</span>
+              </div>
+              <div style="font-size:13px;">${escapeHtml(k.mnemonic)}</div>
+              <div class="muted" style="font-size:12.5px;">ตัวอย่าง: <strong class="jp">${escapeHtml(k.example.jp)}</strong> ${showRomaji ? `(${escapeHtml(k.example.romaji)})` : ''} = ${escapeHtml(k.example.th)}</div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+
+        <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
+          <h3>✍️ ฝึกคัดตัวอักษรวันนี้ (ใช้นิ้วหรือเมาส์ลากได้เลย)</h3>
+          <div class="filter-bar" id="today-canvas-picker">
+            ${lesson.kanaItems
+              .map(
+                (k, i) => `<button class="ghost-btn small jp ${i === 0 ? 'active' : ''}" data-canvas-char="${escapeHtml(k.char)}">${escapeHtml(k.char)} (${escapeHtml(k.th)})</button>`
+              )
+              .join('')}
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="today-writing-canvas" class="practice-canvas"></canvas>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <button class="ghost-btn small" id="canvas-undo-btn">↩ ย้อนกลับ 1 เส้น</button>
+              <button class="ghost-btn small" id="canvas-clear-btn">🗑️ ล้างกระดาน</button>
+              <button class="ghost-btn small" id="canvas-guide-btn">👁️ ซ่อน/แสดงลายน้ำ</button>
+              <button class="btn small indigo" id="canvas-speak-btn">🔊 ฟังเสียงตัวนี้</button>
+            </div>
+          </div>
+        </div>
+
+        ${
+          lesson.dakutenNotes.length > 0
+            ? `
+          <div style="margin-top:16px;">
+            <h3>✨ สรุปเสียงก้อง (Dakuten) และเสียงควบกล้ำ</h3>
+            <div class="vocab-list">
+              ${lesson.dakutenNotes
+                .map(
+                  (d) => `
+                <div class="vocab-item">
+                  <div>
+                    <div class="jp" style="font-weight:700;font-size:16px;">${escapeHtml(d.group)}</div>
+                    <div class="muted" style="font-size:12.5px;">${escapeHtml(d.th)} • ${escapeHtml(d.rule)}</div>
+                  </div>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+          </div>`
+            : ''
+        }
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      lesson.grammarItem
+        ? `
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <h2 style="margin:0;">📘 ไวยากรณ์หลัก: ${escapeHtml(lesson.grammarItem.title)}</h2>
+          <span class="pill indigo">JLPT ${escapeHtml(lesson.grammarItem.level)}</span>
+        </div>
+        <div class="formula-box jp">${escapeHtml(lesson.grammarItem.formula)}</div>
+        <p style="margin:8px 0 12px;">${escapeHtml(lesson.grammarItem.explanation)}</p>
+        <div class="tip-box">✈️ <strong>เอาไปใช้ตอนเที่ยว:</strong> ${escapeHtml(lesson.grammarItem.travelTip)}</div>
+        <h3>ตัวอย่างประโยคจริง</h3>
+        ${lesson.grammarItem.examples
+          .map(
+            (ex) => `
+          <div class="sentence-row">
+            <div>
+              <div class="jp" style="font-size:17px;font-weight:700;">${escapeHtml(ex.jp)}</div>
+              <div class="muted jp" style="font-size:13px;">${escapeHtml(ex.kana)} ${showRomaji ? `• ${escapeHtml(ex.romaji)}` : ''}</div>
+              <div style="font-size:14px;margin-top:2px;">${escapeHtml(ex.th)}</div>
+            </div>
+            <button class="speak-btn" data-speak="${escapeHtml(ex.jp)}">🔊 ฟัง</button>
+          </div>
+        `
+          )
+          .join('')}
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      lesson.travelItem
+        ? `
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <h2 style="margin:0;">${lesson.travelItem.icon} บทสนทนาเที่ยวญี่ปุ่น: ${escapeHtml(lesson.travelItem.title)}</h2>
+          <button class="btn small indigo" id="play-today-dialogue">▶ ฟังบทสนทนาทั้งชุด</button>
+        </div>
+        <div class="tip-box">💡 ${escapeHtml(lesson.travelItem.tip)}</div>
+        ${lesson.travelItem.dialogues
+          .map(
+            (d) => `
+          <div class="dialogue-row ${d.role}">
+            <div>
+              <span class="pill ${d.role === 'staff' ? 'indigo' : 'matcha'}" style="margin-bottom:6px;">
+                ${d.role === 'staff' ? '🗣️ ' : '🙋 '}${escapeHtml(d.label)}
+              </span>
+              <div class="jp" style="font-size:17px;font-weight:700;">${escapeHtml(d.jp)}</div>
+              <div class="muted jp" style="font-size:13px;">${escapeHtml(d.kana)} ${showRomaji ? `• ${escapeHtml(d.romaji)}` : ''}</div>
+              <div style="margin-top:3px;">${escapeHtml(d.th)}</div>
+            </div>
+            <button class="speak-btn" data-speak="${escapeHtml(d.jp)}">🔊</button>
+          </div>
+        `
+          )
+          .join('')}
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      lesson.kanjiItems.length > 0
+        ? `
+      <section class="card">
+        <h2>🀄 คันจิประจำวัน (${lesson.kanjiItems.length} ตัว)</h2>
+        <div class="kanji-grid">
+          ${lesson.kanjiItems
+            .map(
+              (k) => `
+            <div class="kanji-card">
+              <div class="kanji-head">
+                <div class="kanji-char jp">${escapeHtml(k.char)}</div>
+                <div>
+                  <div style="font-weight:700;font-size:16px;">${escapeHtml(k.th)}</div>
+                  <div class="muted" style="font-size:12px;">${escapeHtml(k.level)} • ${escapeHtml(k.tag)}</div>
+                  <div class="muted jp" style="font-size:12px;">On: ${escapeHtml(k.on)} | Kun: ${escapeHtml(k.kun)}</div>
+                </div>
+              </div>
+              <div style="font-size:13px;display:flex;flex-direction:column;gap:4px;">
+                ${k.words
+                  .map(
+                    (w) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <span class="jp">${escapeHtml(w)}</span>
+                    <button class="speak-btn" style="padding:2px 7px;font-size:11.5px;" data-speak="${escapeHtml(w.split(' ')[0])}">🔊</button>
+                  </div>
+                `
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      lesson.vocabItems.length > 0
+        ? `
+      <section class="card">
+        <h2>📝 คำศัพท์ประจำวัน (${lesson.vocabItems.length} คำ)</h2>
+        <div class="vocab-list">
+          ${lesson.vocabItems
+            .map(
+              (v) => `
+            <div class="vocab-item">
+              <div>
+                <div class="jp" style="font-weight:700;font-size:16.5px;">${escapeHtml(v.jp)}</div>
+                <div class="muted jp" style="font-size:12.5px;">${escapeHtml(v.kana)} ${showRomaji ? `(${escapeHtml(v.romaji)})` : ''}</div>
+                <div style="font-size:13.5px;margin-top:2px;">${escapeHtml(v.th)}</div>
+              </div>
+              <button class="speak-btn" data-speak="${escapeHtml(v.jp)}">🔊</button>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </section>
+    `
+        : ''
+    }
+
+    <!-- Listening & Shadowing Studio -->
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <h2 style="margin:0;">🎧 สตูดิโอฝึกฟัง &amp; พูดตาม (Shadowing)</h2>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <select id="speech-rate-select" class="select" style="width:auto;padding:6px 10px;">
+            <option value="0.7" ${state.settings.speechRate === 0.7 ? 'selected' : ''}>0.7x ช้ามาก</option>
+            <option value="0.85" ${state.settings.speechRate === 0.85 ? 'selected' : ''}>0.85x แนะนำ</option>
+            <option value="1" ${state.settings.speechRate === 1 ? 'selected' : ''}>1.0x ปกติ</option>
+            <option value="1.15" ${state.settings.speechRate === 1.15 ? 'selected' : ''}>1.15x สปีดจริง</option>
+          </select>
+          <button class="btn small indigo" id="play-shadowing-btn">▶ เล่นอัตโนมัติ + เว้นช่วงพูดตาม</button>
+          <button class="ghost-btn small" id="stop-audio-btn">⏹ หยุด</button>
+        </div>
+      </div>
+      <p class="muted" style="margin-top:0;">วิธีฝึก: กดปุ่มเล่น ระบบจะอ่านทีละประโยคแล้วเว้นจังหวะ 1.8 วินาทีให้คุณพูดออกเสียงตามให้เหมือนเจ้าของภาษา</p>
+      ${lesson.shadowingSentences
+        .map(
+          (s, idx) => `
+        <div class="sentence-row" id="shadow-row-${idx}">
+          <div>
+            <div class="jp" style="font-size:16.5px;font-weight:700;">${escapeHtml(s.jp)}</div>
+            ${showRomaji && s.romaji ? `<div class="muted" style="font-size:12.5px;">${escapeHtml(s.romaji)}</div>` : ''}
+            <div style="font-size:13.5px;">${escapeHtml(s.th)}</div>
+          </div>
+          <button class="speak-btn" data-speak="${escapeHtml(s.jp)}">🔊 ฟัง</button>
+        </div>
+      `
+        )
+        .join('')}
+    </section>
+
+    <!-- Daily Mini Quiz -->
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <h2 style="margin:0;">🎯 แบบทดสอบสั้นประจำวัน (5 ข้อ)</h2>
+        ${
+          state.quizScores[lesson.day]
+            ? `<span class="pill matcha">คะแนนสูงสุด: ${state.quizScores[lesson.day].best}/${state.quizScores[lesson.day].total}</span>`
+            : ''
+        }
+      </div>
+      ${lesson.quiz
+        .map((q, qIdx) => {
+          const picked = quizAnswers[`${lesson.day}_${qIdx}`];
+          return `
+            <div class="quiz-q">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong class="jp">${qIdx + 1}. ${escapeHtml(q.prompt)}</strong>
+                ${q.speak ? `<button class="speak-btn" data-speak="${escapeHtml(q.speak)}">🔊</button>` : ''}
+              </div>
+              <div class="quiz-options">
+                ${q.options
+                  .map((opt) => {
+                    let cls = '';
+                    if (picked !== undefined) {
+                      if (opt === q.answer) cls = 'correct';
+                      else if (opt === picked) cls = 'wrong';
+                    }
+                    return `<button class="quiz-opt ${cls}" data-quiz-q="${qIdx}" data-quiz-opt="${escapeHtml(opt)}" ${picked !== undefined ? 'disabled' : ''}>${escapeHtml(opt)}</button>`;
+                  })
+                  .join('')}
+              </div>
+              ${
+                picked !== undefined
+                  ? `<div style="margin-top:8px;font-size:13px;color:${picked === q.answer ? 'var(--matcha)' : 'var(--accent)'};">
+                      ${picked === q.answer ? '✓ ถูกต้อง! ' : '✗ ลองจำใหม่นะ: '}${escapeHtml(q.explain)}
+                    </div>`
+                  : ''
+              }
+            </div>
+          `;
+        })
+        .join('')}
+    </section>
+  `;
+}
+
+// ==========================================
+// VIEW 2: 360-DAY ROADMAP
+// ==========================================
+function renderRoadmapView() {
+  const completedSet = new Set(state.completedDays);
+  const milestoneSet = new Set([14, 26, 30, 90, 150, 225, 315, 360]);
+
+  const phasesToShow = roadmapPhaseFilter === 0 ? PHASES : PHASES.filter((p) => p.id === roadmapPhaseFilter);
+
+  return `
+    <section class="hero-card">
+      <span class="pill">แผนการเรียน 12 เดือน (360 วัน)</span>
+      <h1>เส้นทางจาก 0 สู่เที่ยวญี่ปุ่นคล่อง + พื้นฐาน JLPT N5–N4</h1>
+      <div class="muted">เรียนวันละ 35–45 นาที (หรือวันยุ่ง 20 นาที) กดเลือกวันไหนก็ได้เพื่อเข้าไปดูหรือฝึกบทเรียนของวันนั้นทันที</div>
+      <div class="filter-bar" style="margin-top:14px;margin-bottom:0;">
+        <button class="ghost-btn small ${roadmapPhaseFilter === 0 ? 'active' : ''}" data-phase-filter="0">ทั้ง 6 เฟส</button>
+        ${PHASES.map(
+          (p) => `<button class="ghost-btn small ${roadmapPhaseFilter === p.id ? 'active' : ''}" data-phase-filter="${p.id}">เฟส ${p.id}</button>`
+        ).join('')}
+      </div>
+    </section>
+
+    ${phasesToShow
+      .map((p) => {
+        const [start, end] = p.days;
+        const total = end - start + 1;
+        let doneCount = 0;
+        for (let d = start; d <= end; d++) if (completedSet.has(d)) doneCount += 1;
+        const pct = Math.round((doneCount / total) * 100);
+
+        const tiles = [];
+        for (let d = start; d <= end; d++) {
+          const cls = [
+            'day-tile',
+            d === state.currentDay ? 'current' : '',
+            completedSet.has(d) ? 'done' : '',
+            milestoneSet.has(d) ? 'milestone' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          tiles.push(`<button class="${cls}" data-jump-day="${d}" title="Day ${d}">D${d}</button>`);
+        }
+
+        return `
+          <section class="card">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
+              <div>
+                <span class="pill" style="background:${p.color}1A;color:${p.color};">Day ${start}–${end} • ${escapeHtml(p.level)}</span>
+                <h2 style="margin:6px 0 4px;">${escapeHtml(p.name)}</h2>
+                <div class="muted">${escapeHtml(p.goal)} • แนะนำวันละ ~${p.recommendedMins} นาที</div>
+              </div>
+              <strong>${doneCount}/${total} วัน (${pct}%)</strong>
+            </div>
+            <div class="progress-track"><div class="progress-fill" style="width:${pct}%;background:${p.color};"></div></div>
+            <div class="day-grid" style="margin-top:12px;">${tiles.join('')}</div>
+          </section>
+        `;
+      })
+      .join('')}
+  `;
+}
+
+// ==========================================
+// VIEW 3: SRS FLASHCARDS
+// ==========================================
+function refreshSrsQueue() {
+  const maxLearned = Math.max(state.currentDay, ...(state.completedDays || [1]));
+  let all = getSrsItemsUpToDay(maxLearned);
+  if (srsFilter !== 'all') {
+    all = all.filter((x) => x.type === srsFilter);
+  }
+  srsQueue = getDueCards(all, state.srs, 25);
+  srsFlipped = false;
+}
+
+function renderSrsView() {
+  const maxLearned = Math.max(state.currentDay, ...(state.completedDays || [1]));
+  const all = getSrsItemsUpToDay(maxLearned);
+  const stats = getSrsStats(all, state.srs);
+  const showRomaji = state.settings.showRomaji !== false;
+  const card = srsQueue[0];
+
+  return `
+    <section class="hero-card">
+      <span class="pill">Spaced Repetition (SM-2)</span>
+      <h1>🃏 ทบทวนความจำอัจฉริยะ (SRS Flashcards)</h1>
+      <div class="muted">การ์ดทั้งหมดปลดล็อกตามบทเรียนที่คุณเรียนมาถึง Day ${maxLearned} — ระบบจะจัดรอบทบทวนให้ซิงก์กันทั้งคอมและมือถือ</div>
+    </section>
+
+    <div class="stats-row">
+      <div class="stat-card"><div class="muted">รอทบทวนวันนี้</div><div class="num">${stats.dueCount}</div></div>
+      <div class="stat-card"><div class="muted">กำลังจำ</div><div class="num" style="color:var(--indigo);">${stats.learningCount}</div></div>
+      <div class="stat-card"><div class="muted">จำแม่นแล้ว (7 วัน+)</div><div class="num" style="color:var(--matcha);">${stats.masteredCount}</div></div>
+      <div class="stat-card"><div class="muted">การ์ดที่ปลดล็อก</div><div class="num" style="color:var(--text);">${stats.total}</div></div>
+    </div>
+
+    <section class="card">
+      <div class="filter-bar">
+        ${['all', 'อักษร', 'คำศัพท์', 'คันจิ', 'เที่ยวญี่ปุ่น']
+          .map(
+            (cat) => `<button class="ghost-btn small ${srsFilter === cat ? 'active' : ''}" data-srs-filter="${cat}">${cat === 'all' ? 'ทั้งหมด' : cat}</button>`
+          )
+          .join('')}
+      </div>
+
+      ${
+        card
+          ? `
+        <div class="muted" style="text-align:center;">เหลือในรอบนี้ ${srsQueue.length} ใบ • แตะที่การ์ดเพื่อดูเฉลย</div>
+        <div class="flashcard" id="srs-card-box">
+          <span class="pill indigo" style="margin-bottom:14px;">${escapeHtml(card.type)}</span>
+          <div class="flashcard-front jp">${escapeHtml(card.front)}</div>
+          <button class="speak-btn" style="margin-top:14px;" data-speak="${escapeHtml(card.speak)}" id="srs-speak-btn">🔊 ฟังเสียง</button>
+
+          ${
+            srsFlipped
+              ? `
+            <div class="flashcard-back">
+              <div class="jp" style="font-size:20px;font-weight:700;color:var(--indigo);">${escapeHtml(card.reading)} ${showRomaji ? `(${escapeHtml(card.romaji)})` : ''}</div>
+              <div style="font-size:17px;margin-top:6px;font-weight:600;">${escapeHtml(card.back)}</div>
+            </div>
+          `
+              : `<div class="muted" style="margin-top:18px;">แตะเพื่อพลิกดูคำแปลและคำอ่าน</div>`
+          }
+        </div>
+
+        ${
+          srsFlipped
+            ? `
+          <div class="srs-rating-grid">
+            <button class="rate-btn r1" data-srs-rate="1">จำไม่ได้<small>ทวนใน 10 นาที</small></button>
+            <button class="rate-btn r2" data-srs-rate="2">ยาก<small>ทวนเร็วขึ้น</small></button>
+            <button class="rate-btn r3" data-srs-rate="3">พอได้<small>ทวนตามรอบ</small></button>
+            <button class="rate-btn r4" data-srs-rate="4">คล่องมาก<small>เว้นระยะยาว</small></button>
+          </div>
+        `
+            : `<div style="text-align:center;"><button class="btn" id="srs-flip-btn">เปิดเฉลย</button></div>`
+        }
+      `
+          : `
+        <div style="text-align:center;padding:36px 12px;">
+          <div style="font-size:44px;">🎉</div>
+          <h3>ยอดเยี่ยมมาก! ทบทวนการ์ดที่ครบกำหนดวันนี้หมดแล้ว</h3>
+          <p class="muted">กลับไปลุยบทเรียนประจำวัน หรือกดปุ่มด้านล่างเพื่อทวนซ้ำอีกรอบ</p>
+          <button class="btn" id="srs-practice-again">ทบทวนการ์ดชุดนี้ซ้ำ</button>
+        </div>
+      `
+      }
+    </section>
+  `;
+}
+
+// ==========================================
+// VIEW 4: KANA & KANJI LAB
+// ==========================================
+function renderLabView() {
+  const showRomaji = state.settings.showRomaji !== false;
+  const kanaSet = labTab === 'katakana' ? KATAKANA : HIRAGANA;
+  const tags = ['ทั้งหมด', 'N5', 'N4', 'ป้ายเที่ยว', 'อาหาร', 'เดินทาง', 'เวลา', 'ฉุกเฉิน'];
+  const filteredKanji = KANJI_LIST.filter((k) => {
+    if (kanjiFilter === 'ทั้งหมด') return true;
+    if (kanjiFilter === 'N5' || kanjiFilter === 'N4') return k.level === kanjiFilter;
+    return k.tag === kanjiFilter;
+  });
+
+  return `
+    <section class="hero-card">
+      <span class="pill">ห้องปฏิบัติการตัวอักษร</span>
+      <h1>✍️ ตารางฮิรางานะ คาตาคานะ กระดานคัด &amp; คันจิ 100 ตัว</h1>
+      <div class="filter-bar" style="margin-top:12px;margin-bottom:0;">
+        <button class="ghost-btn small ${labTab === 'hiragana' ? 'active' : ''}" data-lab-tab="hiragana">ฮิรางานะ (46)</button>
+        <button class="ghost-btn small ${labTab === 'katakana' ? 'active' : ''}" data-lab-tab="katakana">คาตาคานะ (46)</button>
+        <button class="ghost-btn small ${labTab === 'canvas' ? 'active' : ''}" data-lab-tab="canvas">กระดานฝึกเขียน</button>
+        <button class="ghost-btn small ${labTab === 'kanji' ? 'active' : ''}" data-lab-tab="kanji">คันจิ 100 ตัว (N5/N4)</button>
+      </div>
+    </section>
+
+    ${
+      labTab === 'hiragana' || labTab === 'katakana'
+        ? `
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;padding:14px;background:var(--surface-soft);border-radius:14px;">
+          <div style="display:flex;align-items:center;gap:14px;">
+            <div class="kana-big jp" style="font-size:48px;">${escapeHtml(labSelectedChar.char)}</div>
+            <div>
+              <div style="font-size:18px;font-weight:700;">${escapeHtml(labSelectedChar.th)} ${showRomaji ? `(${escapeHtml(labSelectedChar.romaji)})` : ''}</div>
+              <div style="font-size:13.5px;">💡 ${escapeHtml(labSelectedChar.mnemonic)}</div>
+              <div class="muted" style="font-size:13px;">คำตัวอย่าง: <strong class="jp">${escapeHtml(labSelectedChar.example.jp)}</strong> = ${escapeHtml(labSelectedChar.example.th)}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn small indigo" data-speak="${escapeHtml(labSelectedChar.char)}">🔊 ฟังเสียง</button>
+            <button class="btn small" id="lab-go-write">✍️ ฝึกเขียนตัวนี้</button>
+          </div>
+        </div>
+
+        <div class="kana-chart-grid">
+          ${kanaSet
+            .map(
+              (k) => `
+            <button class="chart-cell ${labSelectedChar.char === k.char ? 'selected' : ''}" data-lab-pick="${escapeHtml(k.char)}">
+              <span class="ch jp">${escapeHtml(k.char)}</span>
+              <span class="rd">${escapeHtml(k.th)} ${showRomaji ? `(${escapeHtml(k.romaji)})` : ''}</span>
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      labTab === 'canvas'
+        ? `
+      <section class="card">
+        <h2>✍️ กระดานคัดลายมือญี่ปุ่น (รองรับนิ้วบนมือถือ &amp; เมาส์)</h2>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+          <input id="custom-char-input" class="input jp" style="max-width:200px;" placeholder="พิมพ์ตัวที่อยากคัด เช่น あ, 食" value="${escapeHtml(labSelectedChar.char)}" />
+          <button class="btn small" id="apply-custom-char">เปลี่ยนตัวแบบ</button>
+          <button class="ghost-btn small" id="random-hira-char">สุ่มฮิรางานะ</button>
+          <button class="ghost-btn small" id="random-kata-char">สุ่มคาตาคานะ</button>
+          <button class="ghost-btn small" id="random-kanji-char">สุ่มคันจิ</button>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="lab-writing-canvas" class="practice-canvas"></canvas>
+          <div style="display:flex;flex-direction:column;gap:8px;min-width:190px;">
+            <div style="font-size:15px;font-weight:700;">ตัวที่กำลังฝึก: <span class="jp" style="color:var(--accent);font-size:22px;">${escapeHtml(labSelectedChar.char)}</span></div>
+            <div class="muted">${escapeHtml(labSelectedChar.th || '')} ${labSelectedChar.mnemonic ? `— ${escapeHtml(labSelectedChar.mnemonic)}` : ''}</div>
+            <button class="ghost-btn small" id="canvas-undo-btn">↩ ย้อนกลับ 1 เส้น</button>
+            <button class="ghost-btn small" id="canvas-clear-btn">🗑️ ล้างกระดาน</button>
+            <button class="ghost-btn small" id="canvas-guide-btn">👁️ ซ่อน/แสดงลายน้ำ</button>
+            <button class="btn small indigo" id="canvas-speak-btn">🔊 ฟังเสียงอ่าน</button>
+          </div>
+        </div>
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      labTab === 'kanji'
+        ? `
+      <section class="card">
+        <div class="filter-bar">
+          ${tags
+            .map(
+              (t) => `<button class="ghost-btn small ${kanjiFilter === t ? 'active' : ''}" data-kanji-filter="${t}">${t}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="muted" style="margin-bottom:12px;">แสดง ${filteredKanji.length} จาก ${KANJI_LIST.length} ตัว</div>
+        <div class="kanji-grid">
+          ${filteredKanji
+            .map(
+              (k) => `
+            <div class="kanji-card">
+              <div class="kanji-head">
+                <div class="kanji-char jp">${escapeHtml(k.char)}</div>
+                <div>
+                  <div style="font-weight:700;">${escapeHtml(k.th)}</div>
+                  <span class="pill indigo" style="font-size:11px;padding:2px 7px;">${escapeHtml(k.level)} • ${escapeHtml(k.tag)}</span>
+                  <div class="muted jp" style="font-size:11.5px;margin-top:2px;">On: ${escapeHtml(k.on)} | Kun: ${escapeHtml(k.kun)}</div>
+                </div>
+              </div>
+              <div style="font-size:12.5px;display:flex;flex-direction:column;gap:4px;">
+                ${k.words
+                  .map(
+                    (w) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span class="jp">${escapeHtml(w)}</span>
+                    <button class="speak-btn" style="padding:2px 6px;font-size:11px;" data-speak="${escapeHtml(w.split(' ')[0])}">🔊</button>
+                  </div>
+                `
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </section>
+    `
+        : ''
+    }
+  `;
+}
+
+// ==========================================
+// VIEW 5: TRAVEL SURVIVAL HUB
+// ==========================================
+function renderTravelView() {
+  const showRomaji = state.settings.showRomaji !== false;
+  const q = travelQuery.trim().toLowerCase();
+  const filtered = TRAVEL_SCENARIOS.filter((sc) => {
+    if (!q) return true;
+    const blob = [sc.title, sc.subtitle, sc.tip, ...sc.dialogues.map((d) => `${d.jp} ${d.th} ${d.romaji}`)].join(' ').toLowerCase();
+    return blob.includes(q);
+  });
+
+  return `
+    <section class="hero-card">
+      <span class="pill">คู่มือเอาตัวรอดเที่ยวญี่ปุ่น 10 สถานการณ์</span>
+      <h1>✈️ ภาษาญี่ปุ่นใช้จริงในทริป (ฟังพนักงานออก &amp; ตอบได้ทันที)</h1>
+      <div class="muted" style="margin-bottom:12px;">สีน้ำเงิน = สิ่งที่พนักงานญี่ปุ่นมักพูดจริง | สีเขียว = ประโยคที่เราตอบกลับแบบสุภาพและเป็นธรรมชาติ</div>
+      <input id="travel-search-input" class="input" placeholder="ค้นหาสถานการณ์ เช่น tax-free, ถุง, อุ่น, รถไฟ, กระเป๋า, ปวดหัว..." value="${escapeHtml(travelQuery)}" />
+    </section>
+
+    ${filtered
+      .map(
+        (sc) => `
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <h2 style="margin:0;">${sc.icon} ${escapeHtml(sc.title)}</h2>
+          <button class="btn small indigo" data-play-scenario="${sc.id}">▶ เล่นเสียงทั้งบทสนทนา</button>
+        </div>
+        <div class="tip-box">💡 ${escapeHtml(sc.tip)}</div>
+        ${sc.dialogues
+          .map(
+            (d) => `
+          <div class="dialogue-row ${d.role}">
+            <div>
+              <span class="pill ${d.role === 'staff' ? 'indigo' : 'matcha'}" style="margin-bottom:5px;">
+                ${d.role === 'staff' ? '🗣️ ' : '🙋 '}${escapeHtml(d.label)}
+              </span>
+              <div class="jp" style="font-size:17px;font-weight:700;">${escapeHtml(d.jp)}</div>
+              <div class="muted jp" style="font-size:13px;">${escapeHtml(d.kana)} ${showRomaji ? `• ${escapeHtml(d.romaji)}` : ''}</div>
+              <div style="margin-top:3px;">${escapeHtml(d.th)}</div>
+            </div>
+            <button class="speak-btn" data-speak="${escapeHtml(d.jp)}">🔊</button>
+          </div>
+        `
+          )
+          .join('')}
+      </section>
+    `
+      )
+      .join('')}
+  `;
+}
+
+// ==========================================
+// VIEW 6: CROSS-DEVICE SYNC & SETTINGS
+// ==========================================
+function renderSyncView() {
+  const cloud = loadCloudConfig();
+  const isCloudConnected = Boolean(cloud.token && cloud.gistId);
+  const lanUrl = syncManager.syncInfo?.primaryUrl || window.location.origin + window.location.pathname;
+  const isLocalServer = syncManager.localServerAvailable;
+  const qrHtml = generateQrSvg(lanUrl, 188);
+  const pairBase = isLocalServer ? lanUrl : window.location.href.split('#')[0];
+  const pairUrl = isCloudConnected ? createCloudPairingUrl(pairBase, cloud) : '';
+  const pairQrHtml = isCloudConnected && showCloudPairQr ? generateQrSvg(pairUrl, 224) : '';
+
+  return `
+    <section class="hero-card">
+      <span class="pill matcha">Cross-Device Sync</span>
+      <h1>📱 ฝึกข้ามเครื่อง (คอม ↔ มือถือ) &amp; ตั้งค่า</h1>
+      <div class="muted">ฝึกบนคอมเสร็จ แล้วหยิบมือถือมาฝึกต่อได้ทันที ความคืบหน้า Streak แฟลชการ์ด SRS และคะแนนควิซจะรวมกันอัตโนมัติไม่ทับกันหาย!</div>
+    </section>
+
+    <!-- Mode 2 (Featured): Cloud Sync anywhere (GitHub Private Gist) -->
+    <section class="card" style="border-color:var(--indigo);">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <h2 style="margin:0;">☁️ ซิงก์คลาวด์ฟรี (คอม ↔ มือถือ ทุกที่ทั่วโลก!)</h2>
+        <span class="pill ${isCloudConnected ? 'matcha' : 'amber'}">${isCloudConnected ? '● เชื่อมต่อคลาวด์แล้ว' : 'ยังไม่เชื่อมต่อคลาวด์'}</span>
+      </div>
+      <p class="muted" style="margin-top:0;">
+        ใช้ <strong>GitHub Private Gist</strong> ฟรี 100% ข้อมูลเก็บส่วนตัวในบัญชี GitHub ของคุณเอง ซิงก์ข้ามเครื่องได้แม้ปิดคอมไปแล้วหรือออกไปเรียนนอกบ้าน/ที่ญี่ปุ่น!
+      </p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:12px;">
+        <div>
+          <label class="muted" style="font-size:12.5px;">GitHub Personal Access Token (เลือกสิทธิ์ <code>gist</code> อย่างเดียว)</label>
+          <input type="password" id="gist-token-input" class="input" placeholder="ghp_xxxxxxxxxxxx" value="${escapeHtml(cloud.token || '')}" />
+        </div>
+        <div>
+          <label class="muted" style="font-size:12.5px;">Gist ID (เว้นว่างไว้สำหรับเครื่องแรก ระบบสร้างให้เอง)</label>
+          <input type="text" id="gist-id-input" class="input" placeholder="ปล่อยว่างสำหรับเครื่องแรก" value="${escapeHtml(cloud.gistId || '')}" />
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button class="btn small indigo" id="connect-gist-btn">${isCloudConnected ? '🔄 ซิงก์คลาวด์ตอนนี้' : '☁️ เชื่อมต่อ / สร้างคลาวด์ซิงก์'}</button>
+        ${
+          isCloudConnected
+            ? `
+          <button class="btn small matcha" id="toggle-cloud-pair-btn">${showCloudPairQr ? 'ซ่อน QR จับคู่มือถือ' : '📱 แสดง QR จับคู่มือถือ (ตั้งค่าอัตโนมัติ)'}</button>
+          <button class="ghost-btn small" id="copy-pair-link-btn">📋 คัดลอกลิงก์จับคู่มือถือ</button>
+          <button class="ghost-btn small" id="copy-gist-id">คัดลอก Gist ID</button>
+          <button class="ghost-btn small" id="disconnect-gist-btn">ยกเลิกเชื่อมต่อ</button>
+        `
+            : `<a class="ghost-btn small" href="https://github.com/settings/tokens/new?scopes=gist&description=Nihongo360-Sync" target="_blank" rel="noopener" style="text-decoration:none;">🔑 สร้าง GitHub Token (คลิกเลย)</a>`
+        }
+      </div>
+
+      ${
+        isCloudConnected && showCloudPairQr
+          ? `
+        <div style="margin-top:16px;padding:16px;background:var(--surface-soft);border-radius:14px;border:1px solid var(--border);">
+          <div class="qr-panel">
+            <div class="qr-box">${pairQrHtml}</div>
+            <div style="flex:1;min-width:220px;">
+              <h3 style="margin-top:0;">สแกน QR นี้ด้วยมือถือเพื่อจับคู่คลาวด์ทันที!</h3>
+              <ol style="padding-left:18px;margin:0 0 8px;font-size:13.5px;">
+                <li>ใช้กล้องมือถือสแกน QR Code ด้านซ้าย (หรือส่งลิงก์จับคู่เข้า LINE Keep แล้วกดเปิดบนมือถือ)</li>
+                <li>มือถือจะบันทึก Token + Gist ID และดึงความคืบหน้าจากคลาวด์ให้ <strong>อัตโนมัติใน 1 วินาที</strong></li>
+                <li>กด <strong>Add to Home Screen</strong> บนมือถือเพื่อใช้เหมือนแอปจริงได้เลย!</li>
+              </ol>
+              <div class="muted" style="font-size:12px;color:var(--accent);">🔒 ความปลอดภัย: QR และลิงก์นี้มี Token ส่วนตัวของคุณ ห้ามส่งให้คนอื่นดูนะครับ (เมื่อมือถือเปิดแล้ว ลิงก์จะล้าง Token ออกจากแถบ URL อัตโนมัติ)</div>
+            </div>
+          </div>
+        </div>
+      `
+          : ''
+      }
+    </section>
+
+    <!-- Mode 1: Local Wi-Fi Sync + QR Code -->
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <h2 style="margin:0;">📶 ซิงก์ผ่าน Wi-Fi บ้าน (Local Server)</h2>
+        <span class="pill ${isLocalServer ? 'matcha' : 'indigo'}">${isLocalServer ? '● เชื่อมต่อเซิร์ฟเวอร์ในบ้านแล้ว' : 'โหมดออนไลน์/สแตติก'}</span>
+      </div>
+      <div class="qr-panel">
+        <div class="qr-box">${qrHtml}</div>
+        <div style="flex:1;min-width:240px;">
+          <p style="margin-top:0;"><strong>เปิดเว็บนี้บนมือถือ:</strong></p>
+          <p class="muted" style="margin:0 0 12px;font-size:13.5px;">
+            ${
+              isLocalServer
+                ? 'สแกน QR Code นี้เมื่อคอมและมือถืออยู่ Wi-Fi เดียวกัน ข้อมูลจะซิงก์เข้าไฟล์ <code>data/progress.json</code> บนคอมอัตโนมัติ'
+                : 'คุณกำลังเปิดผ่านเว็บออนไลน์ สามารถสแกน QR นี้เพื่อเปิดเว็บแอปบนมือถือได้ทันที (และใช้ระบบคลาวด์ด้านบนเพื่อซิงก์ข้อมูลข้ามเครื่อง)'
+            }
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input class="input" style="max-width:300px;" readonly value="${escapeHtml(lanUrl)}" id="lan-url-input" />
+            <button class="ghost-btn small" id="copy-lan-url">คัดลอกลิงก์</button>
+            <button class="btn small matcha" id="manual-sync-btn">🔄 ซิงก์ทั้งหมดตอนนี้</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mode 3: Sync Code & JSON Backup -->
+    <section class="card">
+      <h2>📋 รหัสซิงก์ด่วน (Copy/Paste) &amp; สำรองไฟล์ JSON</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <button class="ghost-btn small" id="export-code-btn">สร้างและคัดลอกรหัสซิงก์</button>
+        <button class="ghost-btn small" id="download-json-btn">⬇️ ดาวน์โหลดไฟล์สำรอง (.json)</button>
+        <label class="ghost-btn small" style="cursor:pointer;">
+          ⬆️ นำเข้าไฟล์สำรอง (.json)
+          <input type="file" id="import-json-file" accept=".json" style="display:none;" />
+        </label>
+      </div>
+      <textarea id="sync-code-box" class="textarea" placeholder="วางรหัสซิงก์ (NH360:...) ที่คัดลอกจากอีกเครื่องที่นี่ แล้วกดปุ่มนำเข้า"></textarea>
+      <div style="margin-top:8px;">
+        <button class="btn small" id="import-code-btn">นำเข้าและรวมข้อมูลจากรหัสซิงก์</button>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="card">
+      <h2>⚙️ ตั้งค่าการเรียน</h2>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;">
+        <div>
+          <label class="muted" style="font-size:13px;">วันที่วางแผนบินไปญี่ปุ่น (ปลายปีหน้า)</label>
+          <input type="date" id="setting-trip-date" class="input" value="${escapeHtml(state.settings.tripDate)}" />
+        </div>
+        <div>
+          <label class="muted" style="font-size:13px;">โหมดเวลาเรียนเริ่มต้นต่อวัน</label>
+          <select id="setting-daily-mode" class="select">
+            <option value="standard" ${state.settings.dailyMode === 'standard' ? 'selected' : ''}>โหมดปกติ (35–45 นาที/วัน) — แนะนำ</option>
+            <option value="express" ${state.settings.dailyMode === 'express' ? 'selected' : ''}>โหมดวันยุ่ง (20 นาที/วัน)</option>
+          </select>
+        </div>
+        <div>
+          <label class="muted" style="font-size:13px;">กระโดดไปยังวันที่ต้องการฝึก (1–360)</label>
+          <div style="display:flex;gap:6px;">
+            <input type="number" min="1" max="360" id="setting-jump-day" class="input" value="${state.currentDay}" />
+            <button class="ghost-btn small" id="apply-jump-day">ไปเลย</button>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <span class="muted" style="font-size:12.5px;">เรียนไปแล้ว ${state.completedDays.length} วัน • บันทึกเวลาเรียนทั้งหมด ${Object.values(state.studyLog || {}).reduce((a, b) => a + Number(b || 0), 0)} นาที</span>
+        <button class="ghost-btn small" id="reset-progress-btn" style="color:var(--accent);border-color:var(--accent);">ล้างข้อมูลเริ่มใหม่ทั้งหมด</button>
+      </div>
+    </section>
+  `;
+}
+
+// ==========================================
+// RENDER & EVENT WIRING
+// ==========================================
+function render() {
+  activeCanvas = null;
+  const root = document.getElementById('app-content');
+  if (!root) return;
+
+  if (currentView === 'today') root.innerHTML = renderTodayView();
+  else if (currentView === 'roadmap') root.innerHTML = renderRoadmapView();
+  else if (currentView === 'srs') root.innerHTML = renderSrsView();
+  else if (currentView === 'lab') root.innerHTML = renderLabView();
+  else if (currentView === 'travel') root.innerHTML = renderTravelView();
+  else if (currentView === 'sync') root.innerHTML = renderSyncView();
+
+  bindViewEvents();
+  updateChromeStats();
+}
+
+function bindViewEvents() {
+  // Global speak buttons inside current view
+  document.querySelectorAll('[data-speak]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      speakJapanese(el.dataset.speak, state.settings.speechRate || 0.85);
+    });
+  });
+
+  if (currentView === 'today') bindTodayEvents();
+  else if (currentView === 'roadmap') bindRoadmapEvents();
+  else if (currentView === 'srs') bindSrsEvents();
+  else if (currentView === 'lab') bindLabEvents();
+  else if (currentView === 'travel') bindTravelEvents();
+  else if (currentView === 'sync') bindSyncEvents();
+}
+
+function bindCanvasControls(canvasEl, initialChar) {
+  if (!canvasEl) return;
+  let currentChar = initialChar;
+  activeCanvas = new WritingCanvas(canvasEl, { guideChar: currentChar, showGuide: true });
+
+  document.getElementById('canvas-undo-btn')?.addEventListener('click', () => activeCanvas.undo());
+  document.getElementById('canvas-clear-btn')?.addEventListener('click', () => activeCanvas.clear());
+  document.getElementById('canvas-guide-btn')?.addEventListener('click', () => {
+    activeCanvas.setShowGuide(!activeCanvas.showGuide);
+  });
+  document.getElementById('canvas-speak-btn')?.addEventListener('click', () => {
+    speakJapanese(activeCanvas.guideChar, state.settings.speechRate || 0.85);
+  });
+}
+
+function bindTodayEvents() {
+  const lesson = getDayLesson(state.currentDay);
+
+  document.getElementById('prev-day-btn')?.addEventListener('click', () => {
+    if (state.currentDay > 1) {
+      state.currentDay -= 1;
+      persistAndSync();
+      render();
+    }
+  });
+  document.getElementById('next-day-btn')?.addEventListener('click', () => {
+    if (state.currentDay < 360) {
+      state.currentDay += 1;
+      persistAndSync();
+      render();
+    }
+  });
+  document.getElementById('jump-today-map')?.addEventListener('click', () => setView('roadmap'));
+
+  document.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.settings.dailyMode = btn.dataset.mode;
+      persistAndSync();
+      render();
+    });
+  });
+
+  document.getElementById('timer-toggle-btn')?.addEventListener('click', toggleTimer);
+  document.getElementById('timer-reset-btn')?.addEventListener('click', () => {
+    clearInterval(timerInterval);
+    timerRunning = false;
+    timerSeconds = 0;
+    const el = document.getElementById('session-timer-val');
+    if (el) el.textContent = '00:00';
+    const b = document.getElementById('timer-toggle-btn');
+    if (b) b.textContent = 'เริ่มจับเวลา';
+  });
+
+  // Checkboxes
+  document.querySelectorAll('[data-block-check]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const id = cb.dataset.blockCheck;
+      state.dailyChecks[lesson.day] = state.dailyChecks[lesson.day] || {};
+      state.dailyChecks[lesson.day][id] = cb.checked;
+      if (cb.checked) logStudyMinutes(5);
+      persistAndSync();
+      render();
+    });
+  });
+
+  // Complete Day button
+  document.getElementById('complete-day-btn')?.addEventListener('click', () => {
+    const already = state.completedDays.includes(lesson.day);
+    if (!already) {
+      state.completedDays = Array.from(new Set([...state.completedDays, lesson.day])).sort((a, b) => a - b);
+      state.dailyChecks[lesson.day] = { srs: true, core: true, shadowing: true, quiz: true };
+      logStudyMinutes(state.settings.dailyMode === 'express' ? 20 : 35);
+      showToast(`🎉 ยอดเยี่ยม! เรียนจบ Day ${lesson.day} แล้ว!`);
+    } else if (state.currentDay < 360) {
+      state.currentDay += 1;
+      showToast(`ลุยต่อ Day ${state.currentDay}!`);
+    }
+    persistAndSync();
+    render();
+  });
+
+  // Embedded Writing Canvas on Kana days
+  const todayCanvas = document.getElementById('today-writing-canvas');
+  if (todayCanvas && lesson.kanaItems.length > 0) {
+    bindCanvasControls(todayCanvas, lesson.kanaItems[0].char);
+    document.querySelectorAll('[data-canvas-char]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-canvas-char]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeCanvas.setChar(btn.dataset.canvasChar);
+        speakJapanese(btn.dataset.canvasChar, state.settings.speechRate || 0.85);
+      });
+    });
+    document.querySelectorAll('[data-pick-canvas]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const ch = card.dataset.pickCanvas;
+        if (activeCanvas) activeCanvas.setChar(ch);
+      });
+    });
+  }
+
+  // Speech rate & Shadowing
+  document.getElementById('speech-rate-select')?.addEventListener('change', (e) => {
+    state.settings.speechRate = Number(e.target.value);
+    persistAndSync();
+  });
+
+  document.getElementById('play-shadowing-btn')?.addEventListener('click', () => {
+    playShadowingSequence(lesson.shadowingSentences, state.settings.speechRate || 0.85, (idx) => {
+      document.querySelectorAll('[id^="shadow-row-"]').forEach((r) => r.classList.remove('speaking'));
+      if (idx >= 0) document.getElementById(`shadow-row-${idx}`)?.classList.add('speaking');
+    });
+  });
+
+  document.getElementById('play-today-dialogue')?.addEventListener('click', () => {
+    if (lesson.travelItem) {
+      playShadowingSequence(lesson.travelItem.dialogues, state.settings.speechRate || 0.85);
+    }
+  });
+
+  document.getElementById('stop-audio-btn')?.addEventListener('click', stopSpeaking);
+
+  // Quiz
+  document.querySelectorAll('[data-quiz-q]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const qIdx = Number(btn.dataset.quizQ);
+      const opt = btn.dataset.quizOpt;
+      quizAnswers[`${lesson.day}_${qIdx}`] = opt;
+
+      // Check if all 5 questions answered
+      const answeredCount = lesson.quiz.filter((_, i) => quizAnswers[`${lesson.day}_${i}`] !== undefined).length;
+      if (answeredCount === lesson.quiz.length) {
+        const score = lesson.quiz.filter((q, i) => quizAnswers[`${lesson.day}_${i}`] === q.answer).length;
+        const prev = state.quizScores[lesson.day]?.best || 0;
+        state.quizScores[lesson.day] = { best: Math.max(prev, score), last: score, total: lesson.quiz.length };
+        state.dailyChecks[lesson.day] = { ...(state.dailyChecks[lesson.day] || {}), quiz: true };
+        logStudyMinutes(5);
+        showToast(`ได้คะแนนควิซ ${score}/${lesson.quiz.length} คะแนน!`);
+        persistAndSync();
+      }
+      render();
+    });
+  });
+}
+
+function bindRoadmapEvents() {
+  document.querySelectorAll('[data-phase-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      roadmapPhaseFilter = Number(btn.dataset.phaseFilter);
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-jump-day]').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      state.currentDay = Number(tile.dataset.jumpDay);
+      persistAndSync();
+      setView('today');
+    });
+  });
+}
+
+function bindSrsEvents() {
+  document.querySelectorAll('[data-srs-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      srsFilter = btn.dataset.srsFilter;
+      refreshSrsQueue();
+      render();
+    });
+  });
+
+  const flip = () => {
+    if (!srsFlipped) {
+      srsFlipped = true;
+      render();
+    }
+  };
+  document.getElementById('srs-card-box')?.addEventListener('click', flip);
+  document.getElementById('srs-flip-btn')?.addEventListener('click', flip);
+
+  document.querySelectorAll('[data-srs-rate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const quality = Number(btn.dataset.srsRate);
+      const card = srsQueue.shift();
+      if (card) {
+        state.srs[card.id] = reviewCard(state.srs[card.id], quality);
+        if (quality === 1) {
+          // Put back near end of current queue
+          srsQueue.push(card);
+        }
+        logStudyMinutes(1);
+        persistAndSync();
+      }
+      srsFlipped = false;
+      render();
+    });
+  });
+
+  document.getElementById('srs-practice-again')?.addEventListener('click', () => {
+    const maxLearned = Math.max(state.currentDay, ...(state.completedDays || [1]));
+    let all = getSrsItemsUpToDay(maxLearned);
+    if (srsFilter !== 'all') all = all.filter((x) => x.type === srsFilter);
+    srsQueue = all.slice(0, 15);
+    srsFlipped = false;
+    render();
+  });
+}
+
+function bindLabEvents() {
+  document.querySelectorAll('[data-lab-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      labTab = btn.dataset.labTab;
+      if (labTab === 'hiragana' && !HIRAGANA.some((x) => x.char === labSelectedChar.char)) {
+        labSelectedChar = HIRAGANA[0];
+      } else if (labTab === 'katakana' && !KATAKANA.some((x) => x.char === labSelectedChar.char)) {
+        labSelectedChar = KATAKANA[0];
+      }
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-lab-pick]').forEach((cell) => {
+    cell.addEventListener('click', () => {
+      const ch = cell.dataset.labPick;
+      const pool = labTab === 'katakana' ? KATAKANA : HIRAGANA;
+      const found = pool.find((x) => x.char === ch);
+      if (found) {
+        labSelectedChar = found;
+        speakJapanese(found.char, state.settings.speechRate || 0.85);
+        render();
+      }
+    });
+  });
+
+  document.getElementById('lab-go-write')?.addEventListener('click', () => {
+    labTab = 'canvas';
+    render();
+  });
+
+  const labCanvas = document.getElementById('lab-writing-canvas');
+  if (labCanvas) {
+    bindCanvasControls(labCanvas, labSelectedChar.char);
+    document.getElementById('apply-custom-char')?.addEventListener('click', () => {
+      const val = document.getElementById('custom-char-input')?.value.trim();
+      if (val) {
+        labSelectedChar = { char: val[0], th: 'ตัวกำหนดเอง', mnemonic: '' };
+        render();
+      }
+    });
+    document.getElementById('random-hira-char')?.addEventListener('click', () => {
+      labSelectedChar = HIRAGANA[Math.floor(Math.random() * HIRAGANA.length)];
+      render();
+    });
+    document.getElementById('random-kata-char')?.addEventListener('click', () => {
+      labSelectedChar = KATAKANA[Math.floor(Math.random() * KATAKANA.length)];
+      render();
+    });
+    document.getElementById('random-kanji-char')?.addEventListener('click', () => {
+      const k = KANJI_LIST[Math.floor(Math.random() * KANJI_LIST.length)];
+      labSelectedChar = { char: k.char, th: k.th, mnemonic: k.words[0] };
+      render();
+    });
+  }
+
+  document.querySelectorAll('[data-kanji-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      kanjiFilter = btn.dataset.kanjiFilter;
+      render();
+    });
+  });
+}
+
+function bindTravelEvents() {
+  const input = document.getElementById('travel-search-input');
+  if (input) {
+    input.addEventListener('input', (e) => {
+      travelQuery = e.target.value;
+      const pos = input.selectionStart;
+      render();
+      const next = document.getElementById('travel-search-input');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-play-scenario]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sc = TRAVEL_SCENARIOS.find((s) => s.id === btn.dataset.playScenario);
+      if (sc) playShadowingSequence(sc.dialogues, state.settings.speechRate || 0.85);
+    });
+  });
+}
+
+function bindSyncEvents() {
+  document.getElementById('copy-lan-url')?.addEventListener('click', async () => {
+    const val = document.getElementById('lan-url-input')?.value || '';
+    await navigator.clipboard?.writeText(val);
+    showToast('คัดลอกลิงก์แล้ว!');
+  });
+
+  document.getElementById('manual-sync-btn')?.addEventListener('click', async () => {
+    await syncManager.detectLocalServer();
+    state = await syncManager.pullAndMerge(state);
+    showToast('🔄 ซิงก์ข้อมูลเรียบร้อยแล้ว!');
+    render();
+  });
+
+  document.getElementById('connect-gist-btn')?.addEventListener('click', async () => {
+    const token = document.getElementById('gist-token-input')?.value || '';
+    const gistId = document.getElementById('gist-id-input')?.value || '';
+    try {
+      const res = await syncManager.setupGistCloudSync(token, gistId, state);
+      state = res.state;
+      showToast(`☁️ เชื่อมต่อคลาวด์สำเร็จ! Gist ID: ${res.gistId.slice(0, 8)}...`);
+      render();
+    } catch (err) {
+      showToast(`❌ ${err.message}`);
+    }
+  });
+
+  document.getElementById('toggle-cloud-pair-btn')?.addEventListener('click', () => {
+    showCloudPairQr = !showCloudPairQr;
+    render();
+  });
+
+  document.getElementById('copy-pair-link-btn')?.addEventListener('click', async () => {
+    const cfg = loadCloudConfig();
+    const base = syncManager.localServerAvailable
+      ? syncManager.syncInfo?.primaryUrl || window.location.origin
+      : window.location.href.split('#')[0];
+    const url = createCloudPairingUrl(base, cfg);
+    if (url) {
+      await navigator.clipboard?.writeText(url);
+      showToast('คัดลอกลิงก์จับคู่มือถือแล้ว! ส่งเข้า LINE Keep แล้วกดเปิดในมือถือได้เลย');
+    }
+  });
+
+  document.getElementById('copy-gist-id')?.addEventListener('click', async () => {
+    const cfg = loadCloudConfig();
+    if (cfg.gistId) {
+      await navigator.clipboard?.writeText(cfg.gistId);
+      showToast('คัดลอก Gist ID แล้ว! นำไปวางบนมือถือได้เลย');
+    }
+  });
+
+  document.getElementById('disconnect-gist-btn')?.addEventListener('click', () => {
+    showCloudPairQr = false;
+    saveCloudConfig({});
+    showToast('ยกเลิกการเชื่อมต่อคลาวด์แล้ว');
+    render();
+  });
+
+  document.getElementById('export-code-btn')?.addEventListener('click', async () => {
+    const code = syncManager.exportSyncCode(state);
+    const box = document.getElementById('sync-code-box');
+    if (box) box.value = code;
+    await navigator.clipboard?.writeText(code).catch(() => {});
+    showToast('คัดลอกรหัสซิงก์แล้ว! ส่งเข้าไลน์/โน้ตไปวางในมือถือได้เลย');
+  });
+
+  document.getElementById('import-code-btn')?.addEventListener('click', async () => {
+    const code = document.getElementById('sync-code-box')?.value || '';
+    try {
+      state = syncManager.importSyncCode(code, state);
+      await persistAndSync();
+      showToast('✓ นำเข้าและรวมข้อมูลสำเร็จ!');
+      render();
+    } catch {
+      showToast('❌ รหัสซิงก์ไม่ถูกต้อง กรุณาคัดลอกมาให้ครบ');
+    }
+  });
+
+  document.getElementById('download-json-btn')?.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nihongo360-backup-${getTodayDateKey()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  document.getElementById('import-json-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const code = syncManager.exportSyncCode(parsed);
+      state = syncManager.importSyncCode(code, state);
+      await persistAndSync();
+      showToast('✓ กู้คืนข้อมูลจากไฟล์สำเร็จ!');
+      render();
+    } catch {
+      showToast('❌ ไฟล์ JSON ไม่ถูกต้อง');
+    }
+  });
+
+  document.getElementById('setting-trip-date')?.addEventListener('change', (e) => {
+    state.settings.tripDate = e.target.value;
+    persistAndSync();
+  });
+
+  document.getElementById('setting-daily-mode')?.addEventListener('change', (e) => {
+    state.settings.dailyMode = e.target.value;
+    persistAndSync();
+    showToast('บันทึกโหมดเวลาเรียนแล้ว');
+  });
+
+  document.getElementById('apply-jump-day')?.addEventListener('click', () => {
+    const val = Math.max(1, Math.min(360, Number(document.getElementById('setting-jump-day')?.value) || 1));
+    state.currentDay = val;
+    persistAndSync();
+    setView('today');
+  });
+
+  document.getElementById('reset-progress-btn')?.addEventListener('click', async () => {
+    if (confirm('ต้องการล้างความคืบหน้าทั้งหมดและเริ่มใหม่จาก Day 1 จริงหรือไม่?')) {
+      state = createInitialState();
+      saveLocalState(state);
+      await persistAndSync();
+      showToast('รีเซ็ตข้อมูลเรียบร้อยแล้ว');
+      setView('today');
+    }
+  });
+}
+
+// ==========================================
+// BOOTSTRAP
+// ==========================================
+async function init() {
+  initAudio();
+  applyTheme();
+  updateRomajiButtons();
+
+  // Register Service Worker for offline PWA support
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // Check if opened via 1-Scan Cloud Pairing QR / Link (#pair=...)
+  const pairedCfg = consumeCloudPairingHash();
+  if (pairedCfg) {
+    showToast('☁️ จับคู่ซิงก์คลาวด์สำเร็จ! กำลังดึงความคืบหน้า...');
+  }
+
+  // Sync status pill listener
+  syncManager.onStatusChange((text) => {
+    const s = document.getElementById('sync-status-text');
+    const m = document.getElementById('mobile-sync-text');
+    if (s) s.textContent = text;
+    if (m) m.textContent = text;
+  });
+
+  // Navigation buttons
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.view === 'srs') refreshSrsQueue();
+      setView(btn.dataset.view);
+    });
+  });
+
+  // Theme & Romaji toggles
+  const toggleTheme = () => {
+    state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+    applyTheme();
+    persistAndSync();
+  };
+  document.getElementById('toggle-theme-side')?.addEventListener('click', toggleTheme);
+  document.getElementById('toggle-theme-mobile')?.addEventListener('click', toggleTheme);
+
+  const toggleRomaji = () => {
+    state.settings.showRomaji = !(state.settings.showRomaji !== false);
+    updateRomajiButtons();
+    persistAndSync();
+    render();
+  };
+  document.getElementById('toggle-romaji-side')?.addEventListener('click', toggleRomaji);
+  document.getElementById('toggle-romaji-mobile')?.addEventListener('click', toggleRomaji);
+
+  // Initial render immediately from local storage, then sync in background
+  refreshSrsQueue();
+  render();
+
+  await syncManager.detectLocalServer();
+  state = await syncManager.pullAndMerge(state);
+  applyTheme();
+  updateRomajiButtons();
+  refreshSrsQueue();
+  render();
+
+  // Auto-refresh sync when switching back to tab/phone screen or reconnecting internet
+  const autoPull = async () => {
+    state = await syncManager.pullAndMerge(state);
+    updateChromeStats();
+    if (currentView === 'today' || currentView === 'roadmap') render();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') autoPull();
+  });
+  window.addEventListener('online', autoPull);
+}
+
+init();
