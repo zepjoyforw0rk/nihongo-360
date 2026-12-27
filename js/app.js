@@ -3,7 +3,15 @@ import { KANJI_LIST } from './data/kanji.js';
 import { TRAVEL_SCENARIOS } from './data/travel.js';
 import { PHASES, getDayLesson, getSrsItemsUpToDay } from './data/curriculum.js';
 import { reviewCard, getDueCards, getSrsStats } from './srs.js';
-import { initAudio, speakJapanese, playShadowingSequence, stopSpeaking } from './audio.js';
+import {
+  initAudio,
+  setAudioEngine,
+  getAudioDiagnostics,
+  speakJapanese,
+  playShadowingSequence,
+  stopSpeaking,
+  playChime,
+} from './audio.js';
 import { WritingCanvas } from './canvas.js';
 import { generateQrSvg } from './qrcode.js';
 import {
@@ -34,6 +42,48 @@ let kanjiFilter = 'ทั้งหมด';
 let travelQuery = '';
 let roadmapPhaseFilter = 0; // 0 = all
 let showCloudPairQr = false;
+
+// Guided multi-round writing drill state (resets per day)
+let writingDrill = {
+  day: 0,
+  totalRounds: 3,
+  round: 1,
+  index: 0,
+  finished: false,
+  statusText: 'ลากเส้นตามรอยจางๆ เพื่อเริ่มฝึก (ตรวจให้อัตโนมัติเมื่อเขียนครบ!)',
+  statusKind: 'idle', // 'idle' | 'pass' | 'warn'
+  advancing: false,
+};
+let writingAdvanceTimer = null;
+
+function ensureWritingDrill(lesson) {
+  if (writingDrill.day !== lesson.day) {
+    clearTimeout(writingAdvanceTimer);
+    writingDrill = {
+      day: lesson.day,
+      totalRounds: writingDrill.totalRounds || 3,
+      round: 1,
+      index: 0,
+      finished: false,
+      statusText: 'ลากเส้นตามรอยจางๆ ได้เลย — เขียนถูกแล้วจะเปลี่ยนตัวให้อัตโนมัติ!',
+      statusKind: 'idle',
+      advancing: false,
+    };
+  }
+  return writingDrill;
+}
+
+function getGuideOpacityForRound(round) {
+  if (round <= 1) return 0.22;
+  if (round === 2) return 0.11;
+  return 0.045;
+}
+
+function getRoundLabel(round) {
+  if (round <= 1) return 'รอบที่ 1: คัดตามรอยชัดเพื่อจำรูปร่าง';
+  if (round === 2) return 'รอบที่ 2: รอยจางลง เริ่มจำเส้นเอง';
+  return `รอบที่ ${round}: รอยจางมาก ทดสอบความจำมือ!`;
+}
 
 // Timer state
 let timerInterval = null;
@@ -247,7 +297,7 @@ function renderTodayView() {
           ${lesson.kanaItems
             .map(
               (k) => `
-            <div class="kana-card" data-speak="${escapeHtml(k.char)}" data-pick-canvas="${escapeHtml(k.char)}">
+            <div class="kana-card" data-speak="${escapeHtml(k.char)}">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <span class="kana-big jp">${escapeHtml(k.char)}</span>
                 <span class="pill">${escapeHtml(k.th)} ${showRomaji ? `(${escapeHtml(k.romaji)})` : ''}</span>
@@ -260,24 +310,85 @@ function renderTodayView() {
             .join('')}
         </div>
 
-        <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
-          <h3>✍️ ฝึกคัดตัวอักษรวันนี้ (ใช้นิ้วหรือเมาส์ลากได้เลย)</h3>
-          <div class="filter-bar" id="today-canvas-picker">
-            ${lesson.kanaItems
-              .map(
-                (k, i) => `<button class="ghost-btn small jp ${i === 0 ? 'active' : ''}" data-canvas-char="${escapeHtml(k.char)}">${escapeHtml(k.char)} (${escapeHtml(k.th)})</button>`
-              )
-              .join('')}
-          </div>
-          <div class="canvas-wrap">
-            <canvas id="today-writing-canvas" class="practice-canvas"></canvas>
-            <div style="display:flex;flex-direction:column;gap:8px;">
-              <button class="ghost-btn small" id="canvas-undo-btn">↩ ย้อนกลับ 1 เส้น</button>
-              <button class="ghost-btn small" id="canvas-clear-btn">🗑️ ล้างกระดาน</button>
-              <button class="ghost-btn small" id="canvas-guide-btn">👁️ ซ่อน/แสดงลายน้ำ</button>
-              <button class="btn small indigo" id="canvas-speak-btn">🔊 ฟังเสียงตัวนี้</button>
-            </div>
-          </div>
+        <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);" id="today-writing-section">
+          ${(() => {
+            const drill = ensureWritingDrill(lesson);
+            const items = lesson.kanaItems;
+            const totalReps = items.length * drill.totalRounds;
+            const doneReps = drill.finished
+              ? totalReps
+              : (drill.round - 1) * items.length + drill.index;
+            const drillPct = Math.round((doneReps / Math.max(1, totalReps)) * 100);
+            const cur = items[Math.min(drill.index, items.length - 1)];
+
+            if (drill.finished) {
+              return `
+                <div style="text-align:center;padding:24px 16px;background:var(--matcha-soft);border:1.5px solid var(--matcha);border-radius:16px;">
+                  <div style="font-size:40px;">🎉</div>
+                  <h3 style="color:var(--matcha);margin:6px 0;">สุดยอด! ฝึกคัดครบ ${drill.totalRounds} รอบ (${totalReps} ครั้ง) แล้ว!</h3>
+                  <p class="muted" style="margin:0 0 14px;">ติ๊กเช็กบทเรียนหลักให้แล้ว — พร้อมลุยแบบทดสอบถัดไปได้เลยครับ</p>
+                  <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+                    <button class="btn matcha" id="go-next-quiz-btn">🎯 ไปทำแบบทดสอบถัดไปเลย →</button>
+                    <button class="ghost-btn small" id="restart-writing-drill-btn">🔄 ฝึกคัดอีกรอบ</button>
+                  </div>
+                </div>
+              `;
+            }
+
+            return `
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <h3 style="margin:0;">✍️ ฝึกคัดตัวอักษรวันนี้ (เขียนถูกแล้วเปลี่ยนตัวอัตโนมัติ!)</h3>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <span class="pill">รอบที่ ${drill.round} / ${drill.totalRounds}</span>
+                  <span class="pill indigo">${doneReps}/${totalReps} ครั้ง (${drillPct}%)</span>
+                  <select id="drill-rounds-select" class="select" style="width:auto;padding:4px 8px;font-size:12.5px;">
+                    <option value="2" ${drill.totalRounds === 2 ? 'selected' : ''}>วน 2 รอบ</option>
+                    <option value="3" ${drill.totalRounds === 3 ? 'selected' : ''}>วน 3 รอบ (แนะนำ)</option>
+                    <option value="5" ${drill.totalRounds === 5 ? 'selected' : ''}>วน 5 รอบ (จำแม่นสุด)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="progress-track" style="margin:8px 0 4px;">
+                <div class="progress-fill" style="width:${drillPct}%;background:var(--matcha);"></div>
+              </div>
+              <div class="muted" style="font-size:12.5px;">${escapeHtml(getRoundLabel(drill.round))}</div>
+
+              <div class="drill-pill-row" id="today-canvas-picker">
+                ${items
+                  .map((k, i) => {
+                    const cls = i < drill.index ? 'done' : i === drill.index ? 'active' : '';
+                    return `<button class="drill-char-pill jp ${cls}" data-drill-jump="${i}">${i < drill.index ? '✓ ' : ''}${escapeHtml(k.char)}</button>`;
+                  })
+                  .join('')}
+              </div>
+
+              <div id="writing-status-banner" class="writing-status ${drill.statusKind === 'pass' ? 'pass' : drill.statusKind === 'warn' ? 'warn' : ''}">
+                ${escapeHtml(drill.statusText)}
+              </div>
+
+              <div class="canvas-wrap">
+                <canvas id="today-writing-canvas" class="practice-canvas ${drill.statusKind === 'pass' ? 'pass' : ''}"></canvas>
+                <div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:200px;">
+                  <div style="padding:10px 12px;background:var(--surface-soft);border-radius:12px;border:1px solid var(--border);">
+                    <div style="font-size:13px;" class="muted">ตัวที่กำลังคัด (${drill.index + 1}/${items.length}):</div>
+                    <div style="display:flex;align-items:baseline;gap:8px;margin:2px 0;">
+                      <strong class="jp" style="font-size:30px;color:var(--accent);">${escapeHtml(cur.char)}</strong>
+                      <strong style="font-size:16px;">${escapeHtml(cur.th)} ${showRomaji ? `(${escapeHtml(cur.romaji)})` : ''}</strong>
+                    </div>
+                    <div style="font-size:12.5px;" class="muted">💡 ${escapeHtml(cur.mnemonic)}</div>
+                  </div>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                    <button class="btn small matcha" id="canvas-check-btn">✓ ตรวจลายมือ</button>
+                    <button class="btn small indigo" id="canvas-speak-btn">🔊 ฟังเสียง</button>
+                    <button class="ghost-btn small" id="canvas-undo-btn">↩ ย้อน 1 เส้น</button>
+                    <button class="ghost-btn small" id="canvas-clear-btn">🗑️ ล้าง</button>
+                    <button class="ghost-btn small" id="canvas-guide-btn">👁️ ซ่อน/แสดงรอย</button>
+                    <button class="ghost-btn small" id="canvas-skip-btn">ข้ามตัวนี้ →</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          })()}
         </div>
 
         ${
@@ -436,7 +547,7 @@ function renderTodayView() {
     }
 
     <!-- Listening & Shadowing Studio -->
-    <section class="card">
+    <section class="card" id="shadowing-section">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
         <h2 style="margin:0;">🎧 สตูดิโอฝึกฟัง &amp; พูดตาม (Shadowing)</h2>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -446,11 +557,16 @@ function renderTodayView() {
             <option value="1" ${state.settings.speechRate === 1 ? 'selected' : ''}>1.0x ปกติ</option>
             <option value="1.15" ${state.settings.speechRate === 1.15 ? 'selected' : ''}>1.15x สปีดจริง</option>
           </select>
+          <select id="audio-engine-select" class="select" style="width:auto;padding:6px 10px;" title="เลือกแหล่งเสียงอ่านภาษาญี่ปุ่น">
+            <option value="auto" ${(state.settings.audioEngine || 'auto') === 'auto' ? 'selected' : ''}>เสียง: อัตโนมัติ</option>
+            <option value="online" ${state.settings.audioEngine === 'online' ? 'selected' : ''}>เสียง: ออนไลน์ (แนะนำบนคอม)</option>
+            <option value="native" ${state.settings.audioEngine === 'native' ? 'selected' : ''}>เสียง: ในเครื่อง</option>
+          </select>
           <button class="btn small indigo" id="play-shadowing-btn">▶ เล่นอัตโนมัติ + เว้นช่วงพูดตาม</button>
           <button class="ghost-btn small" id="stop-audio-btn">⏹ หยุด</button>
         </div>
       </div>
-      <p class="muted" style="margin-top:0;">วิธีฝึก: กดปุ่มเล่น ระบบจะอ่านทีละประโยคแล้วเว้นจังหวะ 1.8 วินาทีให้คุณพูดออกเสียงตามให้เหมือนเจ้าของภาษา</p>
+      <p class="muted" style="margin-top:0;">วิธีฝึก: กดปุ่มเล่น ระบบจะอ่านทีละประโยคแล้วเว้นจังหวะให้คุณพูดออกเสียงตาม (ถ้าเปิดบนคอมแล้วไม่มีเสียง ระบบจะใช้เสียงญี่ปุ่นออนไลน์ให้ทันทีครับ)</p>
       ${lesson.shadowingSentences
         .map(
           (s, idx) => `
@@ -468,7 +584,7 @@ function renderTodayView() {
     </section>
 
     <!-- Daily Mini Quiz -->
-    <section class="card">
+    <section class="card" id="daily-quiz-section">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
         <h2 style="margin:0;">🎯 แบบทดสอบสั้นประจำวัน (5 ข้อ)</h2>
         ${
@@ -996,6 +1112,17 @@ function renderSyncView() {
             <button class="ghost-btn small" id="apply-jump-day">ไปเลย</button>
           </div>
         </div>
+        <div>
+          <label class="muted" style="font-size:13px;">ระบบเสียงอ่านภาษาญี่ปุ่น (${escapeHtml(getAudioDiagnostics().jaVoiceName || 'ใช้เสียงออนไลน์อัตโนมัติ')})</label>
+          <div style="display:flex;gap:6px;">
+            <select id="setting-audio-engine" class="select">
+              <option value="auto" ${(state.settings.audioEngine || 'auto') === 'auto' ? 'selected' : ''}>อัตโนมัติ (แนะนำ)</option>
+              <option value="online" ${state.settings.audioEngine === 'online' ? 'selected' : ''}>เสียงญี่ปุ่นออนไลน์ (แนะนำบนคอม)</option>
+              <option value="native" ${state.settings.audioEngine === 'native' ? 'selected' : ''}>เสียงในเครื่อง (Web Speech)</option>
+            </select>
+            <button class="btn small indigo" id="test-audio-btn">🔊 ทดสอบ</button>
+          </div>
+        </div>
       </div>
       <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <span class="muted" style="font-size:12.5px;">เรียนไปแล้ว ${state.completedDays.length} วัน • บันทึกเวลาเรียนทั้งหมด ${Object.values(state.studyLog || {}).reduce((a, b) => a + Number(b || 0), 0)} นาที</span>
@@ -1122,30 +1249,153 @@ function bindTodayEvents() {
     render();
   });
 
-  // Embedded Writing Canvas on Kana days
+  // Guided Auto-Advance Writing Drill on Kana days
+  const drill = ensureWritingDrill(lesson);
   const todayCanvas = document.getElementById('today-writing-canvas');
-  if (todayCanvas && lesson.kanaItems.length > 0) {
-    bindCanvasControls(todayCanvas, lesson.kanaItems[0].char);
-    document.querySelectorAll('[data-canvas-char]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('[data-canvas-char]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        activeCanvas.setChar(btn.dataset.canvasChar);
-        speakJapanese(btn.dataset.canvasChar, state.settings.speechRate || 0.85);
-      });
+
+  const advanceDrill = (wasSkipped = false) => {
+    clearTimeout(writingAdvanceTimer);
+    drill.advancing = false;
+    const items = lesson.kanaItems;
+    if (drill.index + 1 < items.length) {
+      drill.index += 1;
+      drill.statusText = wasSkipped
+        ? `ข้ามมาตัว 「${items[drill.index].char}」 แล้ว — ลองเขียนตัวนี้เลยครับ`
+        : `เยี่ยม! ต่อไปลองเขียนตัว 「${items[drill.index].char}」 (${items[drill.index].th})`;
+      drill.statusKind = 'idle';
+      render();
+    } else if (drill.round < drill.totalRounds) {
+      drill.round += 1;
+      drill.index = 0;
+      drill.statusText = `🔥 ขึ้นรอบที่ ${drill.round}/${drill.totalRounds}! รอยจางลงแล้ว ลองเขียน 「${items[0].char}」 ดูนะครับ`;
+      drill.statusKind = 'idle';
+      showToast(`ผ่านรอบที่ ${drill.round - 1}! ลุยต่อรอบที่ ${drill.round}/${drill.totalRounds}`);
+      render();
+    } else {
+      drill.finished = true;
+      drill.statusKind = 'pass';
+      playChime('complete');
+      state.dailyChecks[lesson.day] = { ...(state.dailyChecks[lesson.day] || {}), core: true };
+      logStudyMinutes(5);
+      persistAndSync();
+      showToast('🎉 คัดตัวอักษรครบทุกรอบแล้ว! ไปลุยแบบทดสอบต่อเลย');
+      render();
+      setTimeout(() => {
+        document.getElementById('daily-quiz-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 1400);
+    }
+  };
+
+  if (todayCanvas && lesson.kanaItems.length > 0 && !drill.finished) {
+    const curItem = lesson.kanaItems[Math.min(drill.index, lesson.kanaItems.length - 1)];
+    const updateBanner = (text, kind) => {
+      drill.statusText = text;
+      drill.statusKind = kind;
+      const b = document.getElementById('writing-status-banner');
+      if (b) {
+        b.textContent = text;
+        b.className = `writing-status ${kind === 'pass' ? 'pass' : kind === 'warn' ? 'warn' : ''}`;
+      }
+      todayCanvas.classList.toggle('pass', kind === 'pass');
+      todayCanvas.classList.toggle('try-again', kind === 'warn');
+    };
+
+    const runEvaluation = (explicitClick = false) => {
+      if (!activeCanvas || drill.advancing) return;
+      const res = activeCanvas.evaluateDrawing();
+      if (!res.ready) {
+        if (explicitClick) updateBanner(res.hint, 'warn');
+        return;
+      }
+      if (res.passed) {
+        drill.advancing = true;
+        activeCanvas.setLocked(true);
+        updateBanner(`${res.hint} (ความแม่นยำ ${res.score}%) — กำลังเปลี่ยนเป็นตัวถัดไป...`, 'pass');
+        playChime('pass');
+        speakJapanese(curItem.char, state.settings.speechRate || 0.85);
+        clearTimeout(writingAdvanceTimer);
+        writingAdvanceTimer = setTimeout(() => advanceDrill(false), 950);
+      } else {
+        if (explicitClick) playChime('try');
+        updateBanner(res.hint, explicitClick || res.precision < 56 ? 'warn' : 'idle');
+      }
+    };
+
+    activeCanvas = new WritingCanvas(todayCanvas, {
+      guideChar: curItem.char,
+      showGuide: true,
+      guideOpacity: getGuideOpacityForRound(drill.round),
+      onStrokeEnd: () => {
+        clearTimeout(writingAdvanceTimer);
+        writingAdvanceTimer = setTimeout(() => runEvaluation(false), 320);
+      },
     });
-    document.querySelectorAll('[data-pick-canvas]').forEach((card) => {
-      card.addEventListener('click', () => {
-        const ch = card.dataset.pickCanvas;
-        if (activeCanvas) activeCanvas.setChar(ch);
+
+    document.getElementById('canvas-check-btn')?.addEventListener('click', () => runEvaluation(true));
+    document.getElementById('canvas-undo-btn')?.addEventListener('click', () => activeCanvas.undo());
+    document.getElementById('canvas-clear-btn')?.addEventListener('click', () => {
+      activeCanvas.clear();
+      updateBanner('ล้างกระดานแล้ว ลองเขียนใหม่ตามรอยจางๆ ได้เลยครับ', 'idle');
+    });
+    document.getElementById('canvas-guide-btn')?.addEventListener('click', () => {
+      activeCanvas.setShowGuide(!activeCanvas.showGuide);
+    });
+    document.getElementById('canvas-speak-btn')?.addEventListener('click', () => {
+      speakJapanese(curItem.char, state.settings.speechRate || 0.85);
+    });
+    document.getElementById('canvas-skip-btn')?.addEventListener('click', () => advanceDrill(true));
+
+    document.getElementById('drill-rounds-select')?.addEventListener('change', (e) => {
+      drill.totalRounds = Number(e.target.value) || 3;
+      if (drill.round > drill.totalRounds) drill.round = drill.totalRounds;
+      render();
+    });
+
+    document.querySelectorAll('[data-drill-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        clearTimeout(writingAdvanceTimer);
+        drill.advancing = false;
+        drill.index = Number(btn.dataset.drillJump);
+        const picked = lesson.kanaItems[drill.index];
+        drill.statusText = `เลือกฝึกตัว 「${picked.char}」 (${picked.th}) — ลากเส้นได้เลยครับ`;
+        drill.statusKind = 'idle';
+        speakJapanese(picked.char, state.settings.speechRate || 0.85);
+        render();
       });
     });
   }
 
-  // Speech rate & Shadowing
+  document.getElementById('go-next-quiz-btn')?.addEventListener('click', () => {
+    document.getElementById('daily-quiz-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  document.getElementById('restart-writing-drill-btn')?.addEventListener('click', () => {
+    clearTimeout(writingAdvanceTimer);
+    writingDrill = {
+      day: lesson.day,
+      totalRounds: writingDrill.totalRounds || 3,
+      round: 1,
+      index: 0,
+      finished: false,
+      statusText: 'เริ่มฝึกคัดใหม่ตั้งแต่รอบที่ 1 ได้เลยครับ!',
+      statusKind: 'idle',
+      advancing: false,
+    };
+    render();
+  });
+
+  // Speech rate, audio engine & Shadowing
   document.getElementById('speech-rate-select')?.addEventListener('change', (e) => {
     state.settings.speechRate = Number(e.target.value);
     persistAndSync();
+  });
+
+  document.getElementById('audio-engine-select')?.addEventListener('change', (e) => {
+    state.settings.audioEngine = e.target.value;
+    setAudioEngine(state.settings.audioEngine);
+    persistAndSync();
+    speakJapanese('こんにちは', state.settings.speechRate || 0.85);
+    showToast('เปลี่ยนแหล่งเสียงอ่านเรียบร้อยแล้ว');
   });
 
   document.getElementById('play-shadowing-btn')?.addEventListener('click', () => {
@@ -1459,6 +1709,22 @@ function bindSyncEvents() {
     setView('today');
   });
 
+  document.getElementById('setting-audio-engine')?.addEventListener('change', (e) => {
+    state.settings.audioEngine = e.target.value;
+    setAudioEngine(state.settings.audioEngine);
+    persistAndSync();
+    showToast('บันทึกแหล่งเสียงอ่านแล้ว');
+  });
+
+  document.getElementById('test-audio-btn')?.addEventListener('click', async () => {
+    const ok = await speakJapanese('こんにちは。日本語の勉強を始めましょう。', state.settings.speechRate || 0.85);
+    if (!ok) {
+      showToast('⚠️ ไม่สามารถเล่นเสียงได้ กรุณาเช็กเสียงลำโพงหรือสลับเป็น "เสียงญี่ปุ่นออนไลน์"');
+    } else {
+      showToast('🔊 ทดสอบเสียงเรียบร้อย!');
+    }
+  });
+
   document.getElementById('reset-progress-btn')?.addEventListener('click', async () => {
     if (confirm('ต้องการล้างความคืบหน้าทั้งหมดและเริ่มใหม่จาก Day 1 จริงหรือไม่?')) {
       state = createInitialState();
@@ -1474,7 +1740,7 @@ function bindSyncEvents() {
 // BOOTSTRAP
 // ==========================================
 async function init() {
-  initAudio();
+  initAudio(state.settings.audioEngine || 'auto');
   applyTheme();
   updateRomajiButtons();
 
@@ -1529,6 +1795,7 @@ async function init() {
 
   await syncManager.detectLocalServer();
   state = await syncManager.pullAndMerge(state);
+  setAudioEngine(state.settings.audioEngine || 'auto');
   applyTheme();
   updateRomajiButtons();
   refreshSrsQueue();

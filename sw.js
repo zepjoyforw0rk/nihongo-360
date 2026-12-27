@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nihongo-360-v2';
+const CACHE_NAME = 'nihongo-360-v3';
 const ASSETS = [
   './',
   './index.html',

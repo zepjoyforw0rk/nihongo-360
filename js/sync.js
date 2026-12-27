@@ -23,6 +23,7 @@ export function createInitialState() {
       dailyMode: 'standard', // 'standard' (35-45m) | 'express' (20m)
       showRomaji: true,
       speechRate: 0.85,
+      audioEngine: 'auto',
       theme: 'light',
     },
     updatedAt: Date.now(),
