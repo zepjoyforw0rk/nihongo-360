@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nihongo-360-v8';
+const CACHE_NAME = 'nihongo-360-v9';
 const ASSETS = [
   './',
   './index.html',
@@ -18,6 +18,9 @@ const ASSETS = [
   './js/data/travel.js',
   './js/data/vocab.js',
   './js/data/vocaloid.js',
+  './js/data/vocaloid_pack2.js',
+  './js/data/vocaloid_pack3.js',
+  './js/data/vocaloid_pack4.js',
   './js/data/curriculum.js',
 ];
 

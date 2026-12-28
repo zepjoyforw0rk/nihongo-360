@@ -49,6 +49,8 @@ let vocaloidMoodFilter = 'ทั้งหมด';
 let vocaloidQuery = '';
 let vocaloidLibRecall = false;
 let vocaloidLibRevealed = new Set();
+let vocaloidLibLimit = 30;
+let vocaloidRandomPick = null; // null or array of 3 random items
 let travelQuery = '';
 let travelRoleplay = false;
 let travelRevealed = new Set();
@@ -1220,6 +1222,67 @@ function renderSrsView() {
 // ==========================================
 // VIEW 4: KANA, KANJI & VOCALOID LAB
 // ==========================================
+function getFilteredVocaloidItems() {
+  if (vocaloidRandomPick && vocaloidRandomPick.length > 0) {
+    return vocaloidRandomPick;
+  }
+  const vq = vocaloidQuery.trim().toLowerCase();
+  return VOCALOID_VOCAB.filter((v) => {
+    if (vocaloidMoodFilter !== 'ทั้งหมด' && v.mood !== vocaloidMoodFilter) return false;
+    if (!vq) return true;
+    const blob = `${v.word} ${v.kana} ${v.romaji} ${v.th} ${v.song} ${v.singer} ${v.producer} ${v.hookJp} ${v.hookTh}`.toLowerCase();
+    return blob.includes(vq);
+  });
+}
+
+function renderVocaloidLibraryResults(showRomaji) {
+  const filtered = getFilteredVocaloidItems();
+  const isRandom = Boolean(vocaloidRandomPick && vocaloidRandomPick.length > 0);
+  const shown = isRandom ? filtered : filtered.slice(0, vocaloidLibLimit);
+  const remaining = filtered.length - shown.length;
+
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <div class="muted">
+        ${
+          isRandom
+            ? `🎲 โหมดสุ่มฝึกเล่นๆ 3 คำ (จากคลังทั้งหมด ${VOCALOID_VOCAB.length} คำ)`
+            : `แสดง ${shown.length} จาก ${filtered.length} คำที่ตรงเงื่อนไข (คลังทั้งหมด ${VOCALOID_VOCAB.length} คำ)`
+        }
+      </div>
+      ${isRandom ? '<button class="ghost-btn small" id="clear-voclib-random">← กลับไปดูคลังทั้งหมด</button>' : ''}
+    </div>
+
+    <div class="vocaloid-grid">
+      ${
+        shown.length > 0
+          ? shown
+              .map((v) =>
+                renderVocaloidCard(v, {
+                  showRomaji,
+                  recallMode: vocaloidLibRecall,
+                  revealed: vocaloidLibRevealed.has(v.id),
+                  revealAttr: 'data-voclib-reveal',
+                })
+              )
+              .join('')
+          : '<div class="muted" style="padding:20px;text-align:center;">ไม่พบคำศัพท์เพลงที่ตรงกับคำค้นหา ลองพิมพ์คำอื่นดูนะครับ</div>'
+      }
+    </div>
+
+    ${
+      remaining > 0
+        ? `
+      <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:16px;">
+        <button class="btn small miku" id="voclib-load-more">⬇️ โหลดเพิ่มอีก ${Math.min(30, remaining)} คำ (เหลืออีก ${remaining} คำ)</button>
+        <button class="ghost-btn small" id="voclib-show-all">แสดงทั้งหมด ${filtered.length} คำ</button>
+      </div>
+    `
+        : ''
+    }
+  `;
+}
+
 function renderLabView() {
   const showRomaji = state.settings.showRomaji !== false;
   const kanaSet = labTab === 'katakana' ? KATAKANA : HIRAGANA;
@@ -1231,13 +1294,6 @@ function renderLabView() {
   });
 
   const vocaloidMoods = ['ทั้งหมด', 'คลาสสิก', 'สดใส', 'ร็อก/มันส์', 'ซึ้ง/กินใจ', 'ฮิตยุคใหม่'];
-  const vq = vocaloidQuery.trim().toLowerCase();
-  const filteredVocaloid = VOCALOID_VOCAB.filter((v) => {
-    if (vocaloidMoodFilter !== 'ทั้งหมด' && v.mood !== vocaloidMoodFilter) return false;
-    if (!vq) return true;
-    const blob = `${v.word} ${v.kana} ${v.romaji} ${v.th} ${v.song} ${v.singer} ${v.producer} ${v.hookJp} ${v.hookTh}`.toLowerCase();
-    return blob.includes(vq);
-  });
 
   return `
     <section class="hero-card">
@@ -1371,10 +1427,11 @@ function renderLabView() {
         <div class="vocaloid-header" style="margin-bottom:12px;">
           <div>
             <span class="pill miku">🎤 คลังศัพท์เพลง Vocaloid / Hatsune Miku</span>
-            <h2 style="margin:6px 0 2px;">รวม ${VOCALOID_VOCAB.length} คำศัพท์ + ท่อนจำจากเพลงดัง</h2>
+            <h2 style="margin:6px 0 2px;">รวม ${VOCALOID_VOCAB.length} คำศัพท์ + ท่อนจำจากเพลงดัง (เรียนไม่ซ้ำ 120 วันติด!)</h2>
             <div class="muted" style="font-size:13px;">ค้นหาตามชื่อเพลง โปรดิวเซอร์ คำญี่ปุ่น หรือความหมายไทย แล้วกดฟังเสียงหรือเปิดโหมดทายความหมายได้เลย!</div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn small miku" id="voclib-random-btn">🎲 สุ่ม 3 คำฝึกเล่นๆ</button>
             <button class="ghost-btn small ${vocaloidLibRecall ? 'active' : ''}" id="toggle-voclib-recall">
               ${vocaloidLibRecall ? '🧠 ปิดคำแปล: เปิดอยู่' : '🧠 ปิดคำแปลทดสอบจำ'}
             </button>
@@ -1382,32 +1439,18 @@ function renderLabView() {
           </div>
         </div>
 
-        <input id="vocaloid-search-input" class="input" style="margin-bottom:10px;" placeholder="ค้นหาเพลง โปรดิวเซอร์ หรือคำแปล เช่น Senbonzakura, DECO*27, wowaka, เผ็ด, ซากุระ, รถไฟ..." value="${escapeHtml(vocaloidQuery)}" />
+        <input id="vocaloid-search-input" class="input" style="margin-bottom:10px;" placeholder="ค้นหาเพลง โปรดิวเซอร์ หรือคำแปล เช่น Senbonzakura, DECO*27, wowaka, Kanaria, Ayase, เผ็ด, ซากุระ, รถไฟ..." value="${escapeHtml(vocaloidQuery)}" />
 
         <div class="filter-bar">
           ${vocaloidMoods
             .map(
-              (m) => `<button class="ghost-btn small ${vocaloidMoodFilter === m ? 'active' : ''}" data-voc-mood="${m}">${m}</button>`
+              (m) => `<button class="ghost-btn small ${!vocaloidRandomPick && vocaloidMoodFilter === m ? 'active' : ''}" data-voc-mood="${m}">${m}</button>`
             )
             .join('')}
         </div>
-        <div class="muted" style="margin-bottom:12px;">แสดง ${filteredVocaloid.length} จาก ${VOCALOID_VOCAB.length} คำ</div>
 
-        <div class="vocaloid-grid">
-          ${
-            filteredVocaloid.length > 0
-              ? filteredVocaloid
-                  .map((v) =>
-                    renderVocaloidCard(v, {
-                      showRomaji,
-                      recallMode: vocaloidLibRecall,
-                      revealed: vocaloidLibRevealed.has(v.id),
-                      revealAttr: 'data-voclib-reveal',
-                    })
-                  )
-                  .join('')
-              : '<div class="muted" style="padding:20px;text-align:center;">ไม่พบคำศัพท์เพลงที่ตรงกับคำค้นหา ลองพิมพ์คำอื่นดูนะครับ</div>'
-          }
+        <div id="voclib-results">
+          ${renderVocaloidLibraryResults(showRomaji)}
         </div>
       </section>
     `
@@ -2608,24 +2651,89 @@ function bindLabEvents() {
     });
   });
 
-  // Vocaloid Song Library tab bindings
+  // Vocaloid Song Library tab bindings (updates #voclib-results in-place so typing never loses focus)
+  const bindVocLibResults = () => {
+    const container = document.getElementById('voclib-results');
+    if (!container) return;
+    container.querySelectorAll('[data-speak]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        speakJapanese(el.dataset.speak, state.settings.speechRate || 0.85);
+      });
+    });
+    container.querySelectorAll('[data-voclib-reveal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        vocaloidLibRevealed.add(btn.dataset.voclibReveal);
+        if (btn.dataset.revealSpeak) speakJapanese(btn.dataset.revealSpeak, state.settings.speechRate || 0.85);
+        refreshVocLibResults();
+      });
+    });
+    container.querySelector('#voclib-load-more')?.addEventListener('click', () => {
+      vocaloidLibLimit += 30;
+      refreshVocLibResults();
+    });
+    container.querySelector('#voclib-show-all')?.addEventListener('click', () => {
+      vocaloidLibLimit = VOCALOID_VOCAB.length;
+      refreshVocLibResults();
+    });
+    container.querySelector('#clear-voclib-random')?.addEventListener('click', () => {
+      vocaloidRandomPick = null;
+      render();
+    });
+  };
+
+  const refreshVocLibResults = () => {
+    const container = document.getElementById('voclib-results');
+    if (!container) return;
+    container.innerHTML = renderVocaloidLibraryResults(state.settings.showRomaji !== false);
+    bindVocLibResults();
+  };
+
+  if (labTab === 'vocaloid') {
+    // Re-bind dynamic pagination/random buttons inside initial render
+    document.getElementById('voclib-load-more')?.addEventListener('click', () => {
+      vocaloidLibLimit += 30;
+      refreshVocLibResults();
+    });
+    document.getElementById('voclib-show-all')?.addEventListener('click', () => {
+      vocaloidLibLimit = VOCALOID_VOCAB.length;
+      refreshVocLibResults();
+    });
+    document.getElementById('clear-voclib-random')?.addEventListener('click', () => {
+      vocaloidRandomPick = null;
+      render();
+    });
+    document.querySelectorAll('[data-voclib-reveal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        vocaloidLibRevealed.add(btn.dataset.voclibReveal);
+        if (btn.dataset.revealSpeak) speakJapanese(btn.dataset.revealSpeak, state.settings.speechRate || 0.85);
+        refreshVocLibResults();
+      });
+    });
+  }
+
   const vocSearch = document.getElementById('vocaloid-search-input');
   if (vocSearch) {
     vocSearch.addEventListener('input', (e) => {
       vocaloidQuery = e.target.value;
-      const pos = vocSearch.selectionStart;
-      render();
-      const next = document.getElementById('vocaloid-search-input');
-      if (next) {
-        next.focus();
-        next.setSelectionRange(pos, pos);
-      }
+      vocaloidRandomPick = null;
+      vocaloidLibLimit = 30;
+      refreshVocLibResults();
     });
   }
+
+  document.getElementById('voclib-random-btn')?.addEventListener('click', () => {
+    vocaloidRandomPick = shuffleArray(VOCALOID_VOCAB).slice(0, 3);
+    vocaloidLibRevealed = new Set();
+    render();
+    showToast('🎲 สุ่ม 3 คำศัพท์เพลง Vocaloid ใหม่ให้แล้วครับ!');
+  });
 
   document.querySelectorAll('[data-voc-mood]').forEach((btn) => {
     btn.addEventListener('click', () => {
       vocaloidMoodFilter = btn.dataset.vocMood;
+      vocaloidRandomPick = null;
+      vocaloidLibLimit = 30;
       render();
     });
   });
@@ -2639,14 +2747,6 @@ function bindLabEvents() {
   document.getElementById('reset-voclib-recall')?.addEventListener('click', () => {
     vocaloidLibRevealed = new Set();
     render();
-  });
-
-  document.querySelectorAll('[data-voclib-reveal]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      vocaloidLibRevealed.add(btn.dataset.voclibReveal);
-      if (btn.dataset.revealSpeak) speakJapanese(btn.dataset.revealSpeak, state.settings.speechRate || 0.85);
-      render();
-    });
   });
 }
 

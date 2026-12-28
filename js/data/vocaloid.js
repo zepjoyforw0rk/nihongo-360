@@ -1,7 +1,11 @@
-// Curated Vocaloid / Hatsune Miku Song Vocabulary & Memorable Short Phrases
+// Curated Vocaloid / Hatsune Miku Song Vocabulary & Memorable Short Phrases (360 Unique Words!)
 // Educational single-word & brief 1-line hook excerpts to boost daily motivation & real Japanese recall
 
-export const VOCALOID_VOCAB = [
+import { VOCALOID_PACK_2 } from './vocaloid_pack2.js';
+import { VOCALOID_PACK_3 } from './vocaloid_pack3.js';
+import { VOCALOID_PACK_4 } from './vocaloid_pack4.js';
+
+const VOCALOID_PACK_1 = [
   {
     id: 'miku01',
     word: '千本桜',
@@ -1024,7 +1028,15 @@ export const VOCALOID_VOCAB = [
   },
 ];
 
+export const VOCALOID_VOCAB = [
+  ...VOCALOID_PACK_1,
+  ...VOCALOID_PACK_2,
+  ...VOCALOID_PACK_3,
+  ...VOCALOID_PACK_4,
+];
+
 // Deterministic daily selection: returns 3 fresh Vocaloid/Miku items for a given day (1-360)
+// With 360 unique items, Days 1-120 deliver brand-new Vocaloid words every day with zero repeats!
 export function getVocaloidForDay(day, count = 3) {
   const n = VOCALOID_VOCAB.length;
   const start = ((Math.max(1, Number(day) || 1) - 1) * count) % n;
