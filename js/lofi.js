@@ -66,7 +66,7 @@ const PROGRESSIONS = {
 };
 
 let ytApiPromise = null;
-function loadYouTubeIframeApi() {
+export function loadYouTubeIframeApi() {
   if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
   if (ytApiPromise) return ytApiPromise;
   ytApiPromise = new Promise((resolve, reject) => {

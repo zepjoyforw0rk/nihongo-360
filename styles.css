@@ -1475,6 +1475,52 @@ h3 {
   transform: translateY(-1px);
 }
 
+.yt-inapp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--miku);
+  background: var(--miku);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s, transform 0.1s;
+}
+
+.yt-inapp-btn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+}
+
+.yt-inapp-btn.playing {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.song-player-dock {
+  border-color: var(--miku);
+  z-index: 95;
+}
+
+.song-player-header {
+  background: var(--miku-soft);
+}
+
+.song-player-fallback {
+  padding: 12px;
+  text-align: center;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.song-player-dock.minimized .song-player-fallback {
+  display: none;
+}
+
 /* Bonus 40-min Study Booster */
 .bonus-booster-card {
   background: linear-gradient(135deg, var(--surface) 0%, var(--surface-soft) 100%);

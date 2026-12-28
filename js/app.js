@@ -2,6 +2,7 @@ import { HIRAGANA, KATAKANA, DAKUTEN_NOTES } from './data/kana.js';
 import { KANJI_LIST } from './data/kanji.js';
 import { TRAVEL_SCENARIOS } from './data/travel.js';
 import { VOCALOID_VOCAB, getVocaloidYoutubeUrl } from './data/vocaloid.js';
+import { getVocaloidVideoId } from './data/vocaloid_videos.js';
 import { PHASES, getDayLesson, getSrsItemsUpToDay } from './data/curriculum.js';
 import { reviewCard, getDueCards, getSrsStats } from './srs.js';
 import {
@@ -14,7 +15,7 @@ import {
   playChime,
 } from './audio.js';
 import { WritingCanvas } from './canvas.js';
-import { lofiPlayer } from './lofi.js';
+import { lofiPlayer, loadYouTubeIframeApi } from './lofi.js';
 import { generateQrSvg } from './qrcode.js';
 import {
   loadLocalState,
@@ -56,6 +57,12 @@ let travelRoleplay = false;
 let travelRevealed = new Set();
 let roadmapPhaseFilter = 0; // 0 = all
 let showCloudPairQr = false;
+
+// In-app floating Vocaloid song mini-player state
+let activeSongVideoId = null;
+let activeSongPlayer = null;
+let resumeLofiAfterSong = false;
+let songLoadSeq = 0;
 
 // Guided multi-round writing drill state (resets per day)
 let writingDrill = {
@@ -386,6 +393,9 @@ function toggleTimer() {
 function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed = false, revealAttr = 'data-voc-reveal' } = {}) {
   const isMasked = recallMode && !revealed;
   const ytUrl = getVocaloidYoutubeUrl(v);
+  const videoId = getVocaloidVideoId(v);
+  const watchUrl = videoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}` : ytUrl;
+  const isPlayingHere = Boolean(videoId && activeSongVideoId === videoId);
   return `
     <article class="vocaloid-card">
       <div class="vocaloid-song-bar">
@@ -431,10 +441,25 @@ function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed
       ${!isMasked && v.tip ? `<div class="vocaloid-tip">💡 ${escapeHtml(v.tip)}</div>` : ''}
 
       <div class="vocaloid-card-actions">
-        <span class="muted" style="font-size:11.5px;">เปิดฟังต้นฉบับใน YouTube</span>
-        <a class="yt-song-link" href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1" title="เปิดฟังเพลง ${escapeHtml(v.song)} บน YouTube">
-          ▶ ฟังเพลงจริง (YouTube)
-        </a>
+        ${
+          videoId
+            ? `<span class="muted" style="font-size:11.5px;">ฟังต้นฉบับในแอป ไม่ต้องสลับจอ</span>
+               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                 <button
+                   type="button"
+                   class="yt-inapp-btn ${isPlayingHere ? 'playing' : ''}"
+                   data-play-yt-id="${escapeHtml(videoId)}"
+                   data-play-yt-title="${escapeHtml(v.song)}"
+                   data-play-yt-url="${escapeHtml(watchUrl)}"
+                   title="เปิดฟังเพลง ${escapeHtml(v.song)} ในแอป"
+                 >${isPlayingHere ? '⏹ ปิดเพลงในแอป' : '▶ เล่นเพลงในแอป'}</button>
+                 <a class="yt-song-link" style="padding:4px 9px;" href="${escapeHtml(watchUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1" title="เปิดเพลง ${escapeHtml(v.song)} บน YouTube">↗ YT</a>
+               </div>`
+            : `<span class="muted" style="font-size:11.5px;">เปิดฟังต้นฉบับใน YouTube</span>
+               <a class="yt-song-link" href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1" title="เปิดฟังเพลง ${escapeHtml(v.song)} บน YouTube">
+                 ▶ ฟังบน YouTube
+               </a>`
+        }
       </div>
     </article>
   `;
@@ -1184,12 +1209,23 @@ function renderSrsView() {
                   <div style="font-size:12.5px;font-weight:700;color:var(--miku);">🎵 จากเพลง: ${escapeHtml(card.song)} (${escapeHtml(card.singer || '')})</div>
                   ${
                     card.hookJp
-                      ? `<div style="margin-top:4px;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;">
-                          <span class="jp" style="font-size:14px;font-weight:600;">「${escapeHtml(card.hookJp)}」</span>
-                          <button class="speak-btn" style="padding:2px 8px;font-size:11.5px;" data-speak="${escapeHtml(card.hookJp)}">🔊 ฟังท่อน</button>
-                          <a class="yt-song-link" style="padding:2px 9px;font-size:11.5px;" href="${escapeHtml(getVocaloidYoutubeUrl(card))}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1">▶ ฟังเพลงจริง</a>
-                        </div>
-                        <div class="muted" style="font-size:12.5px;margin-top:2px;">${escapeHtml(card.hookTh || '')}</div>`
+                      ? (() => {
+                          const srsVideoId = getVocaloidVideoId(card);
+                          const isPlayingSrs = Boolean(srsVideoId && activeSongVideoId === srsVideoId);
+                          const watchUrl = srsVideoId
+                            ? `https://www.youtube.com/watch?v=${encodeURIComponent(srsVideoId)}`
+                            : getVocaloidYoutubeUrl(card);
+                          return `<div style="margin-top:4px;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;">
+                            <span class="jp" style="font-size:14px;font-weight:600;">「${escapeHtml(card.hookJp)}」</span>
+                            <button class="speak-btn" style="padding:2px 8px;font-size:11.5px;" data-speak="${escapeHtml(card.hookJp)}">🔊 ฟังท่อน</button>
+                            ${
+                              srsVideoId
+                                ? `<button type="button" class="yt-inapp-btn ${isPlayingSrs ? 'playing' : ''}" style="padding:2px 9px;font-size:11.5px;" data-compact="1" data-play-yt-id="${escapeHtml(srsVideoId)}" data-play-yt-title="${escapeHtml(card.song)}" data-play-yt-url="${escapeHtml(watchUrl)}">${isPlayingSrs ? '⏹ ปิดเพลง' : '▶ เล่นในแอป'}</button>`
+                                : `<a class="yt-song-link" style="padding:2px 9px;font-size:11.5px;" href="${escapeHtml(watchUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1">▶ ฟังบน YouTube</a>`
+                            }
+                          </div>
+                          <div class="muted" style="font-size:12.5px;margin-top:2px;">${escapeHtml(card.hookTh || '')}</div>`;
+                        })()
                       : ''
                   }
                 </div>
@@ -1906,10 +1942,23 @@ function render() {
 function handleYtSongLinkClick(e) {
   e.stopPropagation();
   stopSpeaking();
+  if (activeSongVideoId) {
+    closeInAppSong({ allowResumeLofi: false });
+  }
   if (lofiPlayer.getState().playing) {
     lofiPlayer.stop();
     showToast('🎵 เปิดเพลงจริงบน YouTube แล้ว (พักเพลง Lofi ให้ชั่วคราว)');
   }
+}
+
+function handlePlayInAppSongClick(e) {
+  e.stopPropagation();
+  const btn = e.currentTarget;
+  playInAppSong({
+    videoId: btn.dataset.playYtId,
+    title: btn.dataset.playYtTitle,
+    ytUrl: btn.dataset.playYtUrl,
+  });
 }
 
 function bindViewEvents() {
@@ -1919,6 +1968,11 @@ function bindViewEvents() {
       e.stopPropagation();
       speakJapanese(el.dataset.speak, state.settings.speechRate || 0.85);
     });
+  });
+
+  // Global in-app Vocaloid song mini-player buttons
+  document.querySelectorAll('[data-play-yt-id]').forEach((el) => {
+    el.addEventListener('click', handlePlayInAppSongClick);
   });
 
   // Global YouTube real-song links (prevent parent card flip & pause Lofi so audio doesn't clash)
@@ -2684,6 +2738,9 @@ function bindLabEvents() {
         speakJapanese(el.dataset.speak, state.settings.speechRate || 0.85);
       });
     });
+    container.querySelectorAll('[data-play-yt-id]').forEach((el) => {
+      el.addEventListener('click', handlePlayInAppSongClick);
+    });
     container.querySelectorAll('[data-yt-song-link]').forEach((el) => {
       el.addEventListener('click', handleYtSongLinkClick);
     });
@@ -3024,6 +3081,9 @@ function setupLofiControls() {
   syncLofiUI(lofiPlayer.getState());
 
   const handleToggle = () => {
+    if (!lofiPlayer.getState().playing && activeSongVideoId) {
+      closeInAppSong({ allowResumeLofi: false });
+    }
     const started = lofiPlayer.toggle();
     const st = lofiPlayer.getState();
     showToast(
@@ -3089,11 +3149,207 @@ function setupLofiControls() {
 }
 
 // ==========================================
+// IN-APP FLOATING VOCALOID SONG MINI-PLAYER
+// ==========================================
+function syncInAppSongButtons() {
+  document.querySelectorAll('[data-play-yt-id]').forEach((btn) => {
+    const isPlaying = Boolean(activeSongVideoId && btn.dataset.playYtId === activeSongVideoId);
+    btn.classList.toggle('playing', isPlaying);
+    const compact = btn.dataset.compact === '1';
+    btn.textContent = isPlaying
+      ? compact
+        ? '⏹ ปิดเพลง'
+        : '⏹ ปิดเพลงในแอป'
+      : compact
+      ? '▶ เล่นในแอป'
+      : '▶ เล่นเพลงในแอป';
+  });
+}
+
+function closeInAppSong({ allowResumeLofi = true } = {}) {
+  songLoadSeq += 1;
+  if (activeSongPlayer) {
+    try {
+      activeSongPlayer.destroy();
+    } catch {
+      // ignore
+    }
+    activeSongPlayer = null;
+  }
+  activeSongVideoId = null;
+
+  const dock = document.getElementById('song-player-dock');
+  const mount = document.getElementById('song-player-mount');
+  const fallback = document.getElementById('song-player-fallback');
+  const minBtn = document.getElementById('song-minimize-btn');
+
+  if (mount) mount.innerHTML = '';
+  if (fallback) fallback.hidden = true;
+  if (dock) {
+    dock.classList.remove('minimized');
+    dock.hidden = true;
+  }
+  if (minBtn) {
+    minBtn.textContent = '—';
+    minBtn.title = 'ซ่อน/แสดงจอวิดีโอ (เพลงยังเล่นต่อ)';
+  }
+
+  syncInAppSongButtons();
+
+  const shouldResume = allowResumeLofi && resumeLofiAfterSong;
+  resumeLofiAfterSong = false;
+  if (shouldResume && !lofiPlayer.getState().playing) {
+    lofiPlayer.start();
+    showToast('🎧 กลับมาเปิดเพลง Lofi ให้ต่อแล้วครับ');
+  }
+}
+
+function playInAppSong({ videoId, title, ytUrl } = {}) {
+  if (!videoId) return;
+
+  // Clicking the currently playing song toggles it off cleanly
+  if (activeSongVideoId === videoId) {
+    closeInAppSong({ allowResumeLofi: true });
+    return;
+  }
+
+  stopSpeaking();
+
+  // Pause Lofi automatically and remember to resume it when the song dock is closed
+  if (lofiPlayer.getState().playing) {
+    resumeLofiAfterSong = true;
+    lofiPlayer.stop();
+  }
+
+  const seq = ++songLoadSeq;
+  if (activeSongPlayer) {
+    try {
+      activeSongPlayer.destroy();
+    } catch {
+      // ignore
+    }
+    activeSongPlayer = null;
+  }
+
+  activeSongVideoId = videoId;
+
+  const dock = document.getElementById('song-player-dock');
+  const mount = document.getElementById('song-player-mount');
+  const titleEl = document.getElementById('song-player-title');
+  const openYtBtn = document.getElementById('song-open-yt-btn');
+  const fallbackEl = document.getElementById('song-player-fallback');
+  const fallbackLink = document.getElementById('song-fallback-link');
+  const minBtn = document.getElementById('song-minimize-btn');
+
+  const directUrl = ytUrl || `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+
+  if (titleEl) titleEl.textContent = `🎵 ${title || 'กำลังเล่นเพลง'}`;
+  if (openYtBtn) openYtBtn.href = directUrl;
+  if (fallbackLink) fallbackLink.href = directUrl;
+  if (fallbackEl) fallbackEl.hidden = true;
+  if (dock) {
+    dock.hidden = false;
+    dock.classList.remove('minimized');
+  }
+  if (minBtn) {
+    minBtn.textContent = '—';
+    minBtn.title = 'ซ่อนจอวิดีโอ (เพลงยังเล่นต่อ)';
+  }
+
+  if (mount) {
+    const params = new URLSearchParams({
+      enablejsapi: '1',
+      autoplay: '1',
+      playsinline: '1',
+      controls: '1',
+      rel: '0',
+      modestbranding: '1',
+    });
+    if (window.location.origin && window.location.origin.startsWith('http')) {
+      params.set('origin', window.location.origin);
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'song-player-iframe';
+    iframe.className = 'yt-lofi-iframe';
+    iframe.title = title ? `${title} — Vocaloid Song Player` : 'Vocaloid Song Player';
+    // Explicit referrerpolicy prevents YouTube Error 153 while the page uses meta referrer="no-referrer" for Google TTS
+    iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+    iframe.setAttribute('allowfullscreen', '');
+    iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+
+    mount.innerHTML = '';
+    mount.appendChild(iframe);
+
+    loadYouTubeIframeApi()
+      .then((YT) => {
+        if (seq !== songLoadSeq || !document.getElementById('song-player-iframe')) return;
+        activeSongPlayer = new YT.Player('song-player-iframe', {
+          events: {
+            onReady: (ev) => {
+              if (seq !== songLoadSeq) return;
+              try {
+                ev.target.playVideo();
+              } catch {
+                // mobile browsers may require tapping play inside iframe
+              }
+            },
+            onError: () => {
+              if (seq !== songLoadSeq) return;
+              if (fallbackEl) fallbackEl.hidden = false;
+            },
+          },
+        });
+      })
+      .catch(() => {
+        // Iframe still functions directly even if YT IFrame API script couldn't load
+      });
+  }
+
+  syncInAppSongButtons();
+  showToast(`🎵 เปิด ${title || 'เพลงต้นฉบับ'} ในแอปแล้ว (กด — เพื่อย่อจอได้)`);
+}
+
+function setupSongPlayerControls() {
+  const dock = document.getElementById('song-player-dock');
+  const minBtn = document.getElementById('song-minimize-btn');
+  const closeBtn = document.getElementById('song-close-btn');
+  const openYtBtn = document.getElementById('song-open-yt-btn');
+  const fallbackLink = document.getElementById('song-fallback-link');
+
+  closeBtn?.addEventListener('click', () => {
+    closeInAppSong({ allowResumeLofi: true });
+  });
+
+  minBtn?.addEventListener('click', () => {
+    if (!dock) return;
+    const min = dock.classList.toggle('minimized');
+    minBtn.textContent = min ? '📺' : '—';
+    minBtn.title = min ? 'แสดงจอวิดีโอ' : 'ซ่อนจอวิดีโอ (เพลงยังเล่นต่อ)';
+  });
+
+  const handleOpenExternal = () => {
+    closeInAppSong({ allowResumeLofi: false });
+  };
+  openYtBtn?.addEventListener('click', handleOpenExternal);
+  fallbackLink?.addEventListener('click', handleOpenExternal);
+
+  // If Lofi starts playing via any path (e.g. inside iframe), close the song dock cleanly
+  lofiPlayer.onChange((st) => {
+    if (st.playing && activeSongVideoId) {
+      closeInAppSong({ allowResumeLofi: false });
+    }
+  });
+}
+
+// ==========================================
 // BOOTSTRAP
 // ==========================================
 async function init() {
   initAudio(state.settings.audioEngine || 'auto');
   setupLofiControls();
+  setupSongPlayerControls();
   applyTheme();
   updateRomajiButtons();
 

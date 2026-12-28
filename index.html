@@ -165,6 +165,23 @@
     <div id="yt-lofi-mount" class="yt-lofi-mount"></div>
   </div>
 
+  <!-- Floating In-App Vocaloid Song Mini-Player Dock -->
+  <div id="song-player-dock" class="yt-lofi-dock song-player-dock" hidden>
+    <div class="yt-lofi-header song-player-header">
+      <span class="yt-lofi-title" id="song-player-title">🎵 กำลังเล่นเพลง...</span>
+      <div class="yt-lofi-actions">
+        <a class="yt-mini-btn" id="song-open-yt-btn" href="#" target="_blank" rel="noopener noreferrer" title="เปิดบน YouTube" style="text-decoration:none;">↗</a>
+        <button class="yt-mini-btn" id="song-minimize-btn" title="ซ่อน/แสดงจอวิดีโอ (เพลงยังเล่นต่อ)">—</button>
+        <button class="yt-mini-btn" id="song-close-btn" title="ปิดเพลง (กลับไป Lofi ถ้าเปิดไว้)">✕</button>
+      </div>
+    </div>
+    <div id="song-player-mount" class="yt-lofi-mount"></div>
+    <div id="song-player-fallback" class="song-player-fallback" hidden>
+      <div style="font-size:12px;margin-bottom:8px;">MV เพลงนี้เจ้าของช่องปิดการเล่นในเว็บอื่นครับ กดเปิดฟังบน YouTube แทนได้เลย</div>
+      <a class="yt-song-link" id="song-fallback-link" href="#" target="_blank" rel="noopener noreferrer">▶ เปิดฟังบน YouTube</a>
+    </div>
+  </div>
+
   <!-- Toast notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
