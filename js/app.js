@@ -1,7 +1,7 @@
 import { HIRAGANA, KATAKANA, DAKUTEN_NOTES } from './data/kana.js';
 import { KANJI_LIST } from './data/kanji.js';
 import { TRAVEL_SCENARIOS } from './data/travel.js';
-import { VOCALOID_VOCAB } from './data/vocaloid.js';
+import { VOCALOID_VOCAB, getVocaloidYoutubeUrl } from './data/vocaloid.js';
 import { PHASES, getDayLesson, getSrsItemsUpToDay } from './data/curriculum.js';
 import { reviewCard, getDueCards, getSrsStats } from './srs.js';
 import {
@@ -385,6 +385,7 @@ function toggleTimer() {
 // Reusable Vocaloid / Hatsune Miku song vocabulary card
 function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed = false, revealAttr = 'data-voc-reveal' } = {}) {
   const isMasked = recallMode && !revealed;
+  const ytUrl = getVocaloidYoutubeUrl(v);
   return `
     <article class="vocaloid-card">
       <div class="vocaloid-song-bar">
@@ -428,6 +429,13 @@ function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed
       </div>
 
       ${!isMasked && v.tip ? `<div class="vocaloid-tip">💡 ${escapeHtml(v.tip)}</div>` : ''}
+
+      <div class="vocaloid-card-actions">
+        <span class="muted" style="font-size:11.5px;">เปิดฟังต้นฉบับใน YouTube</span>
+        <a class="yt-song-link" href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1" title="เปิดฟังเพลง ${escapeHtml(v.song)} บน YouTube">
+          ▶ ฟังเพลงจริง (YouTube)
+        </a>
+      </div>
     </article>
   `;
 }
@@ -1179,6 +1187,7 @@ function renderSrsView() {
                       ? `<div style="margin-top:4px;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;">
                           <span class="jp" style="font-size:14px;font-weight:600;">「${escapeHtml(card.hookJp)}」</span>
                           <button class="speak-btn" style="padding:2px 8px;font-size:11.5px;" data-speak="${escapeHtml(card.hookJp)}">🔊 ฟังท่อน</button>
+                          <a class="yt-song-link" style="padding:2px 9px;font-size:11.5px;" href="${escapeHtml(getVocaloidYoutubeUrl(card))}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1">▶ ฟังเพลงจริง</a>
                         </div>
                         <div class="muted" style="font-size:12.5px;margin-top:2px;">${escapeHtml(card.hookTh || '')}</div>`
                       : ''
@@ -1894,6 +1903,15 @@ function render() {
   updateChromeStats();
 }
 
+function handleYtSongLinkClick(e) {
+  e.stopPropagation();
+  stopSpeaking();
+  if (lofiPlayer.getState().playing) {
+    lofiPlayer.stop();
+    showToast('🎵 เปิดเพลงจริงบน YouTube แล้ว (พักเพลง Lofi ให้ชั่วคราว)');
+  }
+}
+
 function bindViewEvents() {
   // Global speak buttons inside current view
   document.querySelectorAll('[data-speak]').forEach((el) => {
@@ -1901,6 +1919,11 @@ function bindViewEvents() {
       e.stopPropagation();
       speakJapanese(el.dataset.speak, state.settings.speechRate || 0.85);
     });
+  });
+
+  // Global YouTube real-song links (prevent parent card flip & pause Lofi so audio doesn't clash)
+  document.querySelectorAll('[data-yt-song-link]').forEach((el) => {
+    el.addEventListener('click', handleYtSongLinkClick);
   });
 
   // In-view shortcut links to another top-level view
@@ -2660,6 +2683,9 @@ function bindLabEvents() {
         e.stopPropagation();
         speakJapanese(el.dataset.speak, state.settings.speechRate || 0.85);
       });
+    });
+    container.querySelectorAll('[data-yt-song-link]').forEach((el) => {
+      el.addEventListener('click', handleYtSongLinkClick);
     });
     container.querySelectorAll('[data-voclib-reveal]').forEach((btn) => {
       btn.addEventListener('click', () => {

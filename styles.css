@@ -1437,6 +1437,44 @@ h3 {
   border: 1px solid rgba(0, 155, 149, 0.25);
 }
 
+.vocaloid-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.yt-song-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(204, 0, 0, 0.28);
+  background: rgba(204, 0, 0, 0.08);
+  color: #C42B2B;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+[data-theme="dark"] .yt-song-link {
+  border-color: rgba(255, 107, 107, 0.35);
+  background: rgba(255, 107, 107, 0.14);
+  color: #FF8787;
+}
+
+.yt-song-link:hover {
+  background: rgba(204, 0, 0, 0.15);
+  border-color: rgba(204, 0, 0, 0.5);
+  transform: translateY(-1px);
+}
+
 /* Bonus 40-min Study Booster */
 .bonus-booster-card {
   background: linear-gradient(135deg, var(--surface) 0%, var(--surface-soft) 100%);

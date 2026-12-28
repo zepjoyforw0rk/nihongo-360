@@ -1046,3 +1046,22 @@ export function getVocaloidForDay(day, count = 3) {
   }
   return out;
 }
+
+// Build a clean direct YouTube URL to listen to the real Vocaloid / Hatsune Miku song
+export function getVocaloidYoutubeUrl(item) {
+  if (!item) return 'https://www.youtube.com/results?search_query=Hatsune+Miku';
+  // Take primary song title before any "/" secondary note, keep clean JP + EN title
+  const rawSong = String(item.song || '').split(' / ')[0].split(' — ')[0].trim();
+  const singer = String(item.singer || 'Hatsune Miku').split(',')[0].split('&')[0].trim();
+  const rawProd = String(item.producer || '').trim();
+  const isGenericProd = /vocab|bonus|motivation|anthem|classic|tea time|relax|travel/i.test(rawProd);
+  const parts = [rawSong || 'Hatsune Miku'];
+  if (singer && !rawSong.toLowerCase().includes(singer.toLowerCase())) {
+    parts.push(singer);
+  }
+  if (rawProd && !isGenericProd) {
+    parts.push(rawProd.split(' — ')[0].split('(')[0].trim());
+  }
+  const query = parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+}
