@@ -720,6 +720,101 @@ h3 {
   color: var(--matcha);
 }
 
+/* Casual Endless Writing Playground */
+.freewrite-stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+.freewrite-canvas-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.freewrite-canvas {
+  width: 280px;
+  max-width: 100%;
+}
+
+.freewrite-info-col {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.freewrite-char-card {
+  padding: 14px 16px;
+  background: var(--surface-soft);
+  border-radius: 14px;
+  border: 1px solid var(--border);
+}
+
+.freewrite-big-char {
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--accent);
+}
+
+.freewrite-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.freewrite-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--surface-soft);
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.freewrite-toggle-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.freewrite-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.history-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--matcha-soft);
+  color: var(--matcha);
+  border: 1px solid rgba(46, 125, 91, 0.25);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-chip:hover {
+  opacity: 0.88;
+}
+
 /* Quiz */
 .quiz-q {
   border: 1px solid var(--border);

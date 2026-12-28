@@ -229,9 +229,11 @@ export class WritingCanvas {
       };
     }
 
-    // 3. Dilated tolerance overlap (fair for mouse & finger while rejecting wrong shapes)
-    const targetTol = dilateMask(targetMask, G, 5);
-    const userTol = dilateMask(userMask, G, 4);
+    // 3. Dilated tolerance overlap (fair for mouse & finger while rejecting wrong shapes;
+    // slightly more forgiving when guide is hidden for memory-mode practice)
+    const isBlindMode = !this.showGuide || this.guideOpacity <= 0;
+    const targetTol = dilateMask(targetMask, G, isBlindMode ? 6 : 5);
+    const userTol = dilateMask(userMask, G, isBlindMode ? 5 : 4);
 
     let coveredTarget = 0;
     let accurateUser = 0;
@@ -247,14 +249,17 @@ export class WritingCanvas {
     const covPct = Math.round(coverage * 100);
     const precPct = Math.round(precision * 100);
 
-    const passed = coverage >= 0.62 && precision >= 0.56 && score >= 62;
+    const minCov = isBlindMode ? 0.54 : 0.62;
+    const minPrec = isBlindMode ? 0.50 : 0.56;
+    const minScore = isBlindMode ? 56 : 62;
+    const passed = coverage >= minCov && precision >= minPrec && score >= minScore;
 
     let hint = '';
     if (passed) {
       hint = score >= 85 ? '✨ เขียนสวยเป๊ะมาก!' : '✓ ถูกต้อง ผ่านแล้ว!';
-    } else if (coverage < 0.62 && precision >= 0.56) {
+    } else if (coverage < minCov && precision >= minPrec) {
       hint = `กำลังมาถูกทาง! เติมเส้นที่เหลือต่ออีกนิด (ครบแล้ว ${covPct}%)`;
-    } else if (precision < 0.56) {
+    } else if (precision < minPrec) {
       hint = `ออกนอกกรอบเยอะไปนิด (${precPct}%) ลองกดล้างแล้วลากตามรอยจางๆ นะครับ`;
     } else {
       hint = `ใกล้ผ่านแล้ว (${score}%) ลองเติมเส้นให้ชัดขึ้นอีกนิดครับ`;

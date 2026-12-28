@@ -85,6 +85,125 @@ function getRoundLabel(round) {
   return `รอบที่ ${round}: รอยจางมาก ทดสอบความจำมือ!`;
 }
 
+// Casual Endless Writing Playground state
+let freeWrite = {
+  pool: 'hiragana', // 'hiragana' | 'katakana' | 'all_kana' | 'kanji' | 'learned'
+  order: 'shuffle', // 'shuffle' | 'sequential'
+  guideLevel: 'medium', // 'clear' | 'medium' | 'hidden'
+  speakOnNext: false,
+  queue: [],
+  current: null,
+  sessionCount: 0,
+  combo: 0,
+  bestCombo: 0,
+  unsyncedCount: 0,
+  recent: [],
+  statusText: 'ลากเส้นตามรอยได้เลย — เขียนเสร็จจะมีเสียงพูดตัวอักษรแล้วเปลี่ยนตัวใหม่ให้อัตโนมัติ!',
+  statusKind: 'idle', // 'idle' | 'pass' | 'warn'
+  advancing: false,
+};
+let freeWriteTimer = null;
+let freeWriteRunId = 0;
+
+function getFreeWritePoolItems(poolKey) {
+  const mapKana = (k, kind) => ({
+    char: k.char,
+    th: k.th,
+    romaji: k.romaji,
+    kind,
+    hint: k.mnemonic,
+    example: k.example ? `${k.example.jp} = ${k.example.th}` : '',
+    speak: k.char,
+  });
+  const mapKanji = (k) => ({
+    char: k.char,
+    th: k.th,
+    romaji: `On: ${k.on} | Kun: ${k.kun}`,
+    kind: `คันจิ ${k.level}`,
+    hint: `หมวด${k.tag}`,
+    example: (k.words || []).join(' • '),
+    speak: k.char,
+  });
+
+  if (poolKey === 'katakana') return KATAKANA.map((k) => mapKana(k, 'คาตาคานะ'));
+  if (poolKey === 'all_kana') {
+    return [...HIRAGANA.map((k) => mapKana(k, 'ฮิรางานะ')), ...KATAKANA.map((k) => mapKana(k, 'คาตาคานะ'))];
+  }
+  if (poolKey === 'kanji') return KANJI_LIST.map(mapKanji);
+  if (poolKey === 'learned') {
+    const maxLearned = Math.max(state.currentDay, ...(state.completedDays || [1]));
+    const items = [];
+    const seen = new Set();
+    for (let d = 1; d <= Math.min(360, maxLearned); d++) {
+      const lesson = getDayLesson(d);
+      for (const k of lesson.kanaItems) {
+        if (!seen.has(k.char)) {
+          seen.add(k.char);
+          const isKata = KATAKANA.some((x) => x.char === k.char);
+          items.push(mapKana(k, isKata ? 'คาตาคานะ' : 'ฮิรางานะ'));
+        }
+      }
+      for (const kj of lesson.kanjiItems) {
+        if (!seen.has(kj.char)) {
+          seen.add(kj.char);
+          items.push(mapKanji(kj));
+        }
+      }
+    }
+    return items.length ? items : HIRAGANA.slice(0, 5).map((k) => mapKana(k, 'ฮิรางานะ'));
+  }
+  return HIRAGANA.map((k) => mapKana(k, 'ฮิรางานะ'));
+}
+
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function refillFreeWriteQueue(avoidChar = null) {
+  const pool = getFreeWritePoolItems(freeWrite.pool);
+  const nextBatch = freeWrite.order === 'sequential' ? [...pool] : shuffleArray(pool);
+  if (freeWrite.order === 'shuffle' && avoidChar && nextBatch.length > 1 && nextBatch[0].char === avoidChar) {
+    const swapIdx = 1 + Math.floor(Math.random() * (nextBatch.length - 1));
+    [nextBatch[0], nextBatch[swapIdx]] = [nextBatch[swapIdx], nextBatch[0]];
+  }
+  freeWrite.queue = nextBatch;
+}
+
+function ensureFreeWriteReady() {
+  if (!freeWrite.current) {
+    if (!freeWrite.queue.length) refillFreeWriteQueue(null);
+    freeWrite.current = freeWrite.queue.shift();
+  }
+  if (!freeWrite.queue.length) {
+    refillFreeWriteQueue(freeWrite.current?.char || null);
+  }
+  return freeWrite.current;
+}
+
+function resetFreeWriteQueue(newPool, newOrder) {
+  freeWriteRunId += 1;
+  clearTimeout(freeWriteTimer);
+  freeWrite.advancing = false;
+  if (newPool) freeWrite.pool = newPool;
+  if (newOrder) freeWrite.order = newOrder;
+  freeWrite.queue = [];
+  freeWrite.current = null;
+  ensureFreeWriteReady();
+  freeWrite.statusText = `พร้อมฝึกแล้ว! ลองเขียนตัว 「${freeWrite.current.char}」 (${freeWrite.current.th}) ได้เลย`;
+  freeWrite.statusKind = 'idle';
+}
+
+function getFreeWriteOpacity(level) {
+  if (level === 'clear') return 0.24;
+  if (level === 'hidden') return 0;
+  return 0.12;
+}
+
 // Timer state
 let timerInterval = null;
 let timerSeconds = 0;
@@ -161,6 +280,14 @@ function logStudyMinutes(mins = 5) {
 }
 
 function setView(viewName) {
+  if (currentView === 'freewrite' && viewName !== 'freewrite' && freeWrite.unsyncedCount > 0) {
+    freeWrite.unsyncedCount = 0;
+    persistAndSync();
+  }
+  clearTimeout(writingAdvanceTimer);
+  clearTimeout(freeWriteTimer);
+  freeWriteRunId += 1;
+  freeWrite.advancing = false;
   stopSpeaking();
   currentView = viewName;
   document.querySelectorAll('[data-view]').forEach((btn) => {
@@ -803,6 +930,7 @@ function renderLabView() {
         <button class="ghost-btn small ${labTab === 'katakana' ? 'active' : ''}" data-lab-tab="katakana">คาตาคานะ (46)</button>
         <button class="ghost-btn small ${labTab === 'canvas' ? 'active' : ''}" data-lab-tab="canvas">กระดานฝึกเขียน</button>
         <button class="ghost-btn small ${labTab === 'kanji' ? 'active' : ''}" data-lab-tab="kanji">คันจิ 100 ตัว (N5/N4)</button>
+        <button class="btn small matcha" data-view-jump="freewrite">🎮 ฝึกเขียนเล่นๆ (วนต่อเนื่อง)</button>
       </div>
     </section>
 
@@ -1133,6 +1261,146 @@ function renderSyncView() {
 }
 
 // ==========================================
+// VIEW 7: CASUAL ENDLESS WRITING PLAYGROUND
+// ==========================================
+function renderFreeWriteView() {
+  const cur = ensureFreeWriteReady();
+  const nextChar = freeWrite.queue[0];
+  const showRomaji = state.settings.showRomaji !== false;
+  const maxLearned = Math.max(state.currentDay, ...(state.completedDays || [1]));
+  const totalSaved = Number(state.freeWriteTotal || 0);
+
+  const pools = [
+    { id: 'hiragana', label: 'ฮิรางานะ (46)' },
+    { id: 'katakana', label: 'คาตาคานะ (46)' },
+    { id: 'all_kana', label: 'ฮิระ + คาตะ (92)' },
+    { id: 'kanji', label: 'คันจิ N5–N4 (100)' },
+    { id: 'learned', label: `ที่เรียนแล้ว (ถึง Day ${maxLearned})` },
+  ];
+
+  const guides = [
+    { id: 'clear', label: 'รอยชัด' },
+    { id: 'medium', label: 'รอยจางๆ' },
+    { id: 'hidden', label: 'ซ่อนรอย' },
+  ];
+
+  return `
+    <section class="hero-card">
+      <div class="hero-top">
+        <div>
+          <span class="pill matcha">โหมดฝึกเล่นๆ ยามว่าง • วนต่อเนื่องไม่รู้จบ</span>
+          <h1>🎮 ฝึกเขียนตัวอักษรเล่นๆ (เขียนเสร็จพูดเสียง + เปลี่ยนตัวอัตโนมัติ)</h1>
+          <div class="muted">หยิบขึ้นมาคัดเล่นเพลินๆ ตอนว่างได้เลย เขียนเสร็จปุ๊บระบบจะตรวจและออกเสียงตัวอักษรให้ฟัง แล้วเปลี่ยนไปตัวต่อไปเรื่อยๆ</div>
+        </div>
+      </div>
+
+      <div class="filter-bar" style="margin-top:14px;margin-bottom:8px;">
+        ${pools
+          .map(
+            (p) => `<button class="ghost-btn small ${freeWrite.pool === p.id ? 'active' : ''}" data-fw-pool="${p.id}">${escapeHtml(p.label)}</button>`
+          )
+          .join('')}
+      </div>
+
+      <div class="freewrite-toggle-row">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span class="muted" style="font-size:12.5px;">ลำดับ:</span>
+          <button class="ghost-btn small ${freeWrite.order === 'shuffle' ? 'active' : ''}" data-fw-order="shuffle">🔀 สุ่มไม่ซ้ำ</button>
+          <button class="ghost-btn small ${freeWrite.order === 'sequential' ? 'active' : ''}" data-fw-order="sequential">➡️ เรียงตามตาราง</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span class="muted" style="font-size:12.5px;">ลายน้ำ:</span>
+          ${guides
+            .map(
+              (g) => `<button class="ghost-btn small ${freeWrite.guideLevel === g.id ? 'active' : ''}" data-fw-guide="${g.id}">${g.label}</button>`
+            )
+            .join('')}
+        </div>
+        <label>
+          <input type="checkbox" id="fw-speak-on-next" ${freeWrite.speakOnNext ? 'checked' : ''} />
+          <span>อ่านเสียงนำตอนขึ้นตัวใหม่ด้วย</span>
+        </label>
+      </div>
+    </section>
+
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="muted">เขียนผ่านรอบนี้</div>
+        <div class="num" id="fw-stat-session">${freeWrite.sessionCount} ตัว</div>
+      </div>
+      <div class="stat-card">
+        <div class="muted">คอมโบต่อเนื่อง</div>
+        <div class="num" style="color:var(--amber);" id="fw-stat-combo">${freeWrite.combo} 🔥</div>
+      </div>
+      <div class="stat-card">
+        <div class="muted">สถิติสะสมทั้งหมด</div>
+        <div class="num" style="color:var(--matcha);" id="fw-stat-total">${totalSaved} ตัว</div>
+      </div>
+    </div>
+
+    <section class="card">
+      <div id="fw-status-banner" class="writing-status ${freeWrite.statusKind === 'pass' ? 'pass' : freeWrite.statusKind === 'warn' ? 'warn' : ''}">
+        ${escapeHtml(freeWrite.statusText)}
+      </div>
+
+      <div class="freewrite-stage">
+        <div class="freewrite-canvas-col">
+          <canvas id="freewrite-canvas" class="practice-canvas freewrite-canvas ${freeWrite.statusKind === 'pass' ? 'pass' : ''}"></canvas>
+          <div class="muted" style="font-size:12px;">
+            ${nextChar ? `ตัวถัดไป: <strong class="jp">${escapeHtml(nextChar.char)}</strong> (${escapeHtml(nextChar.th)})` : 'พร้อมวนรอบใหม่'}
+          </div>
+        </div>
+
+        <div class="freewrite-info-col">
+          <div class="freewrite-char-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+              <span class="pill indigo">${escapeHtml(cur.kind)}</span>
+              <button class="speak-btn" id="fw-speak-btn">🔊 ฟังเสียงตัวนี้</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;margin:4px 0 8px;">
+              <div class="freewrite-big-char jp">${escapeHtml(cur.char)}</div>
+              <div>
+                <div style="font-size:20px;font-weight:700;">${escapeHtml(cur.th)}</div>
+                ${showRomaji && cur.romaji ? `<div class="muted jp" style="font-size:13.5px;">${escapeHtml(cur.romaji)}</div>` : ''}
+              </div>
+            </div>
+            ${cur.hint ? `<div style="font-size:13px;">💡 ${escapeHtml(cur.hint)}</div>` : ''}
+            ${cur.example ? `<div class="muted jp" style="font-size:12.5px;margin-top:4px;">ตัวอย่าง: ${escapeHtml(cur.example)}</div>` : ''}
+          </div>
+
+          <div class="freewrite-controls">
+            <button class="btn small matcha" id="fw-check-btn">✓ ตรวจ &amp; พูดเสียง</button>
+            <button class="ghost-btn small" id="fw-undo-btn">↩ ย้อน 1 เส้น</button>
+            <button class="ghost-btn small" id="fw-clear-btn">🗑️ ล้าง</button>
+            <button class="ghost-btn small" id="fw-peek-btn">👁️ ซ่อน/แสดงรอย</button>
+            <button class="ghost-btn small" id="fw-skip-btn">⏭️ เปลี่ยนตัว</button>
+          </div>
+
+          <div class="tip-box" style="margin-top:4px;">
+            ✨ <strong>วิธีเล่น:</strong> ลากเส้นให้ครบแล้วหยุดมือครู่หนึ่ง ระบบจะตรวจให้เองอัตโนมัติ — ถ้าผ่านจะมีเสียงพูดตัวอักษรแล้วสลับไปตัวใหม่เรื่อยๆ ไม่มีวันหมด! (กดปุ่ม <strong>✓ ตรวจ &amp; พูดเสียง</strong> เองได้ตลอดเวลาเช่นกัน)
+          </div>
+        </div>
+      </div>
+
+      ${
+        freeWrite.recent.length > 0
+          ? `
+        <div class="freewrite-history">
+          <span class="muted" style="font-size:12.5px;">เพิ่งเขียนผ่าน (แตะเพื่อฟังซ้ำ):</span>
+          ${freeWrite.recent
+            .map(
+              (item) => `<button class="history-chip jp" data-speak="${escapeHtml(item.speak)}" title="แตะเพื่อฟังเสียง">${escapeHtml(item.char)} <small style="font-weight:500;">${escapeHtml(item.th)}</small></button>`
+            )
+            .join('')}
+        </div>
+      `
+          : ''
+      }
+    </section>
+  `;
+}
+
+// ==========================================
 // RENDER & EVENT WIRING
 // ==========================================
 function render() {
@@ -1144,6 +1412,7 @@ function render() {
   else if (currentView === 'roadmap') root.innerHTML = renderRoadmapView();
   else if (currentView === 'srs') root.innerHTML = renderSrsView();
   else if (currentView === 'lab') root.innerHTML = renderLabView();
+  else if (currentView === 'freewrite') root.innerHTML = renderFreeWriteView();
   else if (currentView === 'travel') root.innerHTML = renderTravelView();
   else if (currentView === 'sync') root.innerHTML = renderSyncView();
 
@@ -1160,12 +1429,192 @@ function bindViewEvents() {
     });
   });
 
+  // In-view shortcut links to another top-level view
+  document.querySelectorAll('[data-view-jump]').forEach((el) => {
+    el.addEventListener('click', () => {
+      setView(el.dataset.viewJump);
+    });
+  });
+
   if (currentView === 'today') bindTodayEvents();
   else if (currentView === 'roadmap') bindRoadmapEvents();
   else if (currentView === 'srs') bindSrsEvents();
   else if (currentView === 'lab') bindLabEvents();
+  else if (currentView === 'freewrite') bindFreeWriteEvents();
   else if (currentView === 'travel') bindTravelEvents();
   else if (currentView === 'sync') bindSyncEvents();
+}
+
+function bindFreeWriteEvents() {
+  const cur = ensureFreeWriteReady();
+  const canvasEl = document.getElementById('freewrite-canvas');
+
+  const updateBanner = (text, kind) => {
+    freeWrite.statusText = text;
+    freeWrite.statusKind = kind;
+    const b = document.getElementById('fw-status-banner');
+    if (b) {
+      b.textContent = text;
+      b.className = `writing-status ${kind === 'pass' ? 'pass' : kind === 'warn' ? 'warn' : ''}`;
+    }
+    if (canvasEl) {
+      canvasEl.classList.toggle('pass', kind === 'pass');
+      canvasEl.classList.toggle('try-again', kind === 'warn');
+    }
+  };
+
+  const advanceNext = (wasSkipped = false) => {
+    freeWriteRunId += 1;
+    clearTimeout(freeWriteTimer);
+    freeWrite.advancing = false;
+    if (wasSkipped) {
+      freeWrite.combo = 0;
+    }
+    if (!freeWrite.queue.length) {
+      refillFreeWriteQueue(cur.char);
+    }
+    freeWrite.current = freeWrite.queue.shift();
+    if (!freeWrite.queue.length) {
+      refillFreeWriteQueue(freeWrite.current?.char || null);
+    }
+    const next = freeWrite.current;
+    freeWrite.statusText = wasSkipped
+      ? `เปลี่ยนมาเป็นตัว 「${next.char}」 (${next.th}) แล้ว — ลองเขียนได้เลยครับ`
+      : `เยี่ยม! ต่อไปลองเขียนตัว 「${next.char}」 (${next.th}) ได้เลย`;
+    freeWrite.statusKind = 'idle';
+    render();
+    if (freeWrite.speakOnNext && next) {
+      speakJapanese(next.speak, state.settings.speechRate || 0.85);
+    }
+  };
+
+  const runEval = async (explicitClick = false) => {
+    if (!activeCanvas || freeWrite.advancing) return;
+    const res = activeCanvas.evaluateDrawing();
+    if (!res.ready) {
+      if (explicitClick) updateBanner(res.hint, 'warn');
+      return;
+    }
+
+    if (res.passed) {
+      freeWrite.advancing = true;
+      const myRunId = ++freeWriteRunId;
+      activeCanvas.setLocked(true);
+
+      freeWrite.sessionCount += 1;
+      freeWrite.combo += 1;
+      freeWrite.bestCombo = Math.max(freeWrite.bestCombo, freeWrite.combo);
+      freeWrite.recent = [
+        { char: cur.char, th: cur.th, romaji: cur.romaji, speak: cur.speak },
+        ...freeWrite.recent,
+      ].slice(0, 12);
+
+      state.freeWriteTotal = (Number(state.freeWriteTotal) || 0) + 1;
+      freeWrite.unsyncedCount += 1;
+      saveLocalState(state);
+
+      if (freeWrite.sessionCount % 5 === 0) {
+        logStudyMinutes(1);
+        freeWrite.unsyncedCount = 0;
+        persistAndSync();
+      }
+
+      const sessionEl = document.getElementById('fw-stat-session');
+      const comboEl = document.getElementById('fw-stat-combo');
+      const totalEl = document.getElementById('fw-stat-total');
+      if (sessionEl) sessionEl.textContent = `${freeWrite.sessionCount} ตัว`;
+      if (comboEl) comboEl.textContent = `${freeWrite.combo} 🔥`;
+      if (totalEl) totalEl.textContent = `${state.freeWriteTotal} ตัว`;
+
+      updateBanner(
+        `${res.hint} 「${cur.char}」 (${cur.th}) • ความแม่นยำ ${res.score}% — กำลังอ่านเสียงและเปลี่ยนตัวถัดไป...`,
+        'pass'
+      );
+
+      playChime('pass');
+      const rate = state.settings.speechRate || 0.85;
+      const minWait = new Promise((r) => setTimeout(r, 900));
+      const speechWait = Promise.race([
+        speakJapanese(cur.speak, rate).catch(() => false),
+        new Promise((r) => setTimeout(r, 2200)),
+      ]);
+      await Promise.all([minWait, speechWait]);
+
+      if (myRunId !== freeWriteRunId || currentView !== 'freewrite') return;
+      advanceNext(false);
+    } else {
+      if (explicitClick) playChime('try');
+      updateBanner(res.hint, explicitClick || res.precision < 56 ? 'warn' : 'idle');
+    }
+  };
+
+  if (canvasEl) {
+    const opacity = getFreeWriteOpacity(freeWrite.guideLevel);
+    activeCanvas = new WritingCanvas(canvasEl, {
+      guideChar: cur.char,
+      showGuide: opacity > 0,
+      guideOpacity: opacity > 0 ? opacity : 0.16,
+      onStrokeEnd: () => {
+        clearTimeout(freeWriteTimer);
+        freeWriteTimer = setTimeout(() => runEval(false), 350);
+      },
+    });
+  }
+
+  document.querySelectorAll('[data-fw-pool]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      resetFreeWriteQueue(btn.dataset.fwPool, null);
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-fw-order]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      resetFreeWriteQueue(null, btn.dataset.fwOrder);
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-fw-guide]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      freeWrite.guideLevel = btn.dataset.fwGuide;
+      const opacity = getFreeWriteOpacity(freeWrite.guideLevel);
+      if (activeCanvas) {
+        activeCanvas.setGuideOpacity(opacity > 0 ? opacity : 0.16);
+        activeCanvas.setShowGuide(opacity > 0);
+      }
+      document.querySelectorAll('[data-fw-guide]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.fwGuide === freeWrite.guideLevel);
+      });
+    });
+  });
+
+  document.getElementById('fw-speak-on-next')?.addEventListener('change', (e) => {
+    freeWrite.speakOnNext = e.target.checked;
+    if (freeWrite.speakOnNext) {
+      speakJapanese(cur.speak, state.settings.speechRate || 0.85);
+    }
+  });
+
+  document.getElementById('fw-speak-btn')?.addEventListener('click', () => {
+    speakJapanese(cur.speak, state.settings.speechRate || 0.85);
+  });
+
+  document.getElementById('fw-check-btn')?.addEventListener('click', () => runEval(true));
+  document.getElementById('fw-undo-btn')?.addEventListener('click', () => activeCanvas?.undo());
+  document.getElementById('fw-clear-btn')?.addEventListener('click', () => {
+    if (!activeCanvas || freeWrite.advancing) return;
+    activeCanvas.clear();
+    updateBanner('ล้างกระดานแล้ว ลองเขียนใหม่อีกครั้งได้เลยครับ', 'idle');
+  });
+  document.getElementById('fw-peek-btn')?.addEventListener('click', () => {
+    if (!activeCanvas) return;
+    if (!activeCanvas.showGuide && activeCanvas.guideOpacity <= 0) {
+      activeCanvas.setGuideOpacity(0.16);
+    }
+    activeCanvas.setShowGuide(!activeCanvas.showGuide);
+  });
+  document.getElementById('fw-skip-btn')?.addEventListener('click', () => advanceNext(true));
 }
 
 function bindCanvasControls(canvasEl, initialChar) {

@@ -17,6 +17,7 @@ export function createInitialState() {
     srs: {}, // { [cardId]: { reps, interval, ease, due, lastReviewed } }
     quizScores: {}, // { [day]: { best, last, total } }
     studyLog: {}, // { 'YYYY-MM-DD': minutes }
+    freeWriteTotal: 0, // Total characters completed in casual endless writing practice
     settings: {
       tripDate: '2027-12-15',
       startDate: todayStr,
@@ -87,6 +88,8 @@ export function mergeStates(a, b) {
     studyLog[dt] = Math.max(Number(studyLog[dt] || 0), Number(m || 0));
   }
 
+  const freeWriteTotal = Math.max(Number(older.freeWriteTotal || 0), Number(newer.freeWriteTotal || 0));
+
   return {
     ...createInitialState(),
     ...older,
@@ -96,6 +99,7 @@ export function mergeStates(a, b) {
     srs,
     quizScores,
     studyLog,
+    freeWriteTotal,
     settings: {
       ...createInitialState().settings,
       ...(older.settings || {}),
