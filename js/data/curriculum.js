@@ -446,8 +446,15 @@ function buildDailyQuiz({ day, kanaItems, kanjiItems, vocabItems }) {
   return questions.slice(0, 5);
 }
 
-// Build initial SRS deck entries from all learned items up to a given day
+const _srsDeckCache = new Map();
+
+// Build SRS deck entries from all learned items up to a given day (uncapped & cached per day)
 export function getSrsItemsUpToDay(maxDay) {
+  const cap = Math.max(1, Math.min(360, Number(maxDay) || 1));
+  if (_srsDeckCache.has(cap)) {
+    return _srsDeckCache.get(cap);
+  }
+
   const items = [];
   const seen = new Set();
 
@@ -457,8 +464,6 @@ export function getSrsItemsUpToDay(maxDay) {
     items.push({ id, front, reading, romaji, back, type, speak: speak || front });
   };
 
-  // Always include Day 1 starter items
-  const cap = Math.max(1, Math.min(360, maxDay));
   for (let d = 1; d <= cap; d++) {
     const lesson = getDayLesson(d);
     for (const k of lesson.kanaItems) {
@@ -475,9 +480,8 @@ export function getSrsItemsUpToDay(maxDay) {
         addItem(`tr_${lesson.travelItem.id}_${idx}`, dlg.jp, dlg.kana, dlg.romaji, `[${dlg.label}] ${dlg.th}`, 'เที่ยวญี่ปุ่น', dlg.jp);
       });
     }
-    // Keep SRS deck responsive for high day previews
-    if (items.length >= 260) break;
   }
 
+  _srsDeckCache.set(cap, items);
   return items;
 }

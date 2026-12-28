@@ -1,6 +1,8 @@
 // Dual-Engine Japanese Audio System (Native Web Speech API + Online TTS MP3 Fallback)
 // Fixes Windows Chrome/Edge silent speechSynthesis when ja-JP voice pack is missing,
-// plus Web Audio chime feedback for handwriting drills.
+// plus Web Audio chime feedback for handwriting drills and smooth Lofi BGM ducking.
+
+import { lofiPlayer } from './lofi.js';
 
 let cachedJaVoice = null;
 let sequenceCancelToken = 0;
@@ -8,6 +10,7 @@ let activeUtterance = null; // Prevent Chromium GC cutting off speech
 let activeAudioEl = null;
 let preferredEngine = 'auto'; // 'auto' | 'online' | 'native'
 let audioCtx = null;
+let activeSpeechCount = 0;
 
 function findJapaneseVoice() {
   if (!('speechSynthesis' in window)) return null;
@@ -232,20 +235,29 @@ export async function speakJapanese(text, rate = 0.9) {
     activeAudioEl = null;
   }
 
-  if (preferredEngine === 'online') {
-    const ok = await speakViaOnlineTts(cleaned, rate);
-    return ok ? true : speakViaNativeSpeech(cleaned, rate);
-  }
+  activeSpeechCount += 1;
+  lofiPlayer.setDucked(true);
+  try {
+    if (preferredEngine === 'online') {
+      const ok = await speakViaOnlineTts(cleaned, rate);
+      return ok ? true : await speakViaNativeSpeech(cleaned, rate);
+    }
 
-  if (preferredEngine === 'native') {
-    const ok = await speakViaNativeSpeech(cleaned, rate);
-    return ok ? true : speakViaOnlineTts(cleaned, rate);
-  }
+    if (preferredEngine === 'native') {
+      const ok = await speakViaNativeSpeech(cleaned, rate);
+      return ok ? true : await speakViaOnlineTts(cleaned, rate);
+    }
 
-  // 'auto': Use real ja-JP native voice if present & working, otherwise seamless online Japanese TTS MP3!
-  const nativeOk = await speakViaNativeSpeech(cleaned, rate);
-  if (nativeOk) return true;
-  return speakViaOnlineTts(cleaned, rate);
+    // 'auto': Use real ja-JP native voice if present & working, otherwise seamless online Japanese TTS MP3!
+    const nativeOk = await speakViaNativeSpeech(cleaned, rate);
+    if (nativeOk) return true;
+    return await speakViaOnlineTts(cleaned, rate);
+  } finally {
+    activeSpeechCount = Math.max(0, activeSpeechCount - 1);
+    if (activeSpeechCount === 0) {
+      lofiPlayer.setDucked(false);
+    }
+  }
 }
 
 export async function playShadowingSequence(sentences, rate = 0.85, onStep = () => {}) {

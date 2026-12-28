@@ -26,6 +26,8 @@ export function createInitialState() {
       speechRate: 0.85,
       audioEngine: 'auto',
       theme: 'light',
+      lofiTrack: 'tokyo',
+      lofiVolume: 0.35,
     },
     updatedAt: Date.now(),
   };
@@ -243,6 +245,10 @@ export class SyncManager {
       } catch {
         this._notify('ซิงก์คลาวด์ไม่สำเร็จ (เก็บในเครื่องไว้แล้ว)');
       }
+    }
+
+    if (!this.localServerAvailable && !(cloud.token && cloud.gistId)) {
+      this._notify('บันทึกในเครื่องแล้ว');
     }
 
     saveLocalState(merged);

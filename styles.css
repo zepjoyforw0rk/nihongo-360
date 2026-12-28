@@ -815,6 +815,173 @@ h3 {
   opacity: 0.88;
 }
 
+.freewrite-big-char.masked {
+  color: var(--indigo);
+  background: var(--indigo-soft);
+  width: 62px;
+  height: 62px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  font-size: 32px;
+}
+
+.row-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+/* Lofi Study Music Widget */
+.lofi-widget {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lofi-play-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.lofi-play-btn.playing {
+  border-color: var(--matcha);
+  background: var(--matcha-soft);
+  color: var(--matcha);
+}
+
+.lofi-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.lofi-play-btn.playing .lofi-dot,
+.lofi-dot.active {
+  background: var(--matcha);
+  opacity: 1;
+  box-shadow: 0 0 0 3px var(--matcha-soft);
+  animation: lofiPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes lofiPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.25); opacity: 0.65; }
+}
+
+.lofi-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lofi-select {
+  padding: 5px 8px;
+  font-size: 12px;
+  background: var(--surface);
+}
+
+.lofi-vol-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lofi-slider {
+  flex: 1;
+  min-width: 60px;
+  accent-color: var(--matcha);
+  cursor: pointer;
+}
+
+.mobile-lofi-bar {
+  display: none;
+}
+
+.icon-btn.lofi-on {
+  border-color: var(--matcha);
+  background: var(--matcha-soft);
+  color: var(--matcha);
+}
+
+/* Travel Roleplay Mask */
+.roleplay-mask {
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--matcha);
+  background: var(--surface);
+  color: var(--matcha);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  transition: background 0.15s;
+}
+
+.roleplay-mask:hover {
+  background: var(--matcha-soft);
+}
+
+/* Study Activity Heatmap */
+.heatmap-wrap {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-template-rows: repeat(7, 15px);
+  grid-auto-flow: column;
+  grid-auto-columns: 15px;
+  gap: 4px;
+  width: max-content;
+}
+
+.hm-cell {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.hm-cell.l1 { background: rgba(46, 125, 91, 0.25); border-color: rgba(46, 125, 91, 0.35); }
+.hm-cell.l2 { background: rgba(46, 125, 91, 0.52); border-color: rgba(46, 125, 91, 0.6); }
+.hm-cell.l3 { background: rgba(46, 125, 91, 0.78); border-color: rgba(46, 125, 91, 0.85); }
+.hm-cell.l4 { background: var(--matcha); border-color: var(--matcha); }
+.hm-cell.today { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.heatmap-legend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+
 /* Quiz */
 .quiz-q {
   border: 1px solid var(--border);
@@ -1054,7 +1221,21 @@ h3 {
 
   .mobile-actions {
     display: flex;
-    gap: 6px;
+    gap: 5px;
+  }
+
+  .mobile-lofi-bar:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    background: var(--surface-soft);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .mobile-lofi-bar .lofi-select {
+    width: auto;
+    flex: 0 1 150px;
   }
 
   .content {

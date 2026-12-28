@@ -64,9 +64,27 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div class="lofi-widget" id="lofi-sidebar-widget">
+          <button class="lofi-play-btn" id="lofi-toggle-side" title="เปิด/ปิดเพลง Lofi เบาๆ ระหว่างฝึก">
+            <span class="lofi-dot"></span>
+            <span id="lofi-side-label">🎵 เปิดเพลง Lofi</span>
+          </button>
+          <div class="lofi-extra">
+            <select id="lofi-track-side" class="select lofi-select" aria-label="เลือกแนวเพลง Lofi">
+              <option value="tokyo">🌧️ Tokyo Rain</option>
+              <option value="kyoto">🍵 Kyoto Cafe</option>
+              <option value="midnight">🌙 Midnight Study</option>
+            </select>
+            <div class="lofi-vol-row">
+              <span style="font-size:12px;">🔈</span>
+              <input type="range" id="lofi-vol-side" class="lofi-slider" min="5" max="100" value="35" aria-label="ระดับเสียงเพลง Lofi" />
+              <span id="lofi-vol-label" class="muted" style="font-size:11px;min-width:28px;text-align:right;">35%</span>
+            </div>
+          </div>
+        </div>
         <div class="sync-pill" id="sync-status-pill" title="สถานะการซิงก์ข้ามเครื่อง">
           <span class="sync-dot"></span>
-          <span id="sync-status-text">พร้อมใช้งาน</span>
+          <span id="sync-status-text">บันทึกในเครื่องแล้ว</span>
         </div>
         <div class="quick-toggles">
           <button class="ghost-btn small" id="toggle-romaji-side" title="เปิด/ปิดคำอ่านโรมาจิ">Romaji: เปิด</button>
@@ -83,16 +101,29 @@
           <span class="brand-mark small">日</span>
           <div>
             <div class="brand-title">Nihongo 360</div>
-            <div class="mobile-sub" id="mobile-sync-text">กำลังโหลด...</div>
+            <div class="mobile-sub" id="mobile-sync-text">บันทึกในเครื่องแล้ว</div>
           </div>
         </div>
         <div class="mobile-actions">
+          <button class="icon-btn" id="lofi-toggle-mobile" title="เปิด/ปิดเพลง Lofi">🎵</button>
           <button class="icon-btn" data-view="freewrite" title="ฝึกเขียนเล่นๆ">🎮</button>
           <button class="icon-btn" id="toggle-romaji-mobile" title="เปิด/ปิดโรมาจิ">Aa</button>
           <button class="icon-btn" id="toggle-theme-mobile" title="สลับธีม">🌙</button>
           <button class="icon-btn" data-view="sync" title="ซิงก์ข้ามเครื่อง">📱</button>
         </div>
       </header>
+
+      <!-- Mobile Lofi Mini Bar (shown when playing) -->
+      <div class="mobile-lofi-bar" id="mobile-lofi-bar" hidden>
+        <span class="lofi-dot active"></span>
+        <select id="lofi-track-mobile" class="select lofi-select" aria-label="เลือกแนวเพลง Lofi">
+          <option value="tokyo">🌧️ Tokyo Rain</option>
+          <option value="kyoto">🍵 Kyoto Cafe</option>
+          <option value="midnight">🌙 Midnight Study</option>
+        </select>
+        <input type="range" id="lofi-vol-mobile" class="lofi-slider" min="5" max="100" value="35" aria-label="ระดับเสียงเพลง Lofi" />
+        <button class="ghost-btn small" id="lofi-stop-mobile" style="padding:4px 8px;">⏸</button>
+      </div>
 
       <main id="app-content" class="content" tabindex="-1">
         <!-- Dynamic view rendered by app.js -->

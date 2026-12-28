@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nihongo-360-v5';
+const CACHE_NAME = 'nihongo-360-v6';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   './js/app.js',
   './js/audio.js',
   './js/canvas.js',
+  './js/lofi.js',
   './js/qrcode.js',
   './js/srs.js',
   './js/sync.js',
