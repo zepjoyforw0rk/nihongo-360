@@ -6,8 +6,10 @@ import { lofiPlayer } from './lofi.js';
 
 let cachedJaVoice = null;
 let sequenceCancelToken = 0;
+let speechPlayId = 0;
 let activeUtterance = null; // Prevent Chromium GC cutting off speech
 let activeAudioEl = null;
+let activeAudioCancel = null;
 let preferredEngine = 'auto'; // 'auto' | 'online' | 'native'
 let audioCtx = null;
 let activeSpeechCount = 0;
@@ -51,8 +53,7 @@ export function getAudioDiagnostics() {
   };
 }
 
-export function stopSpeaking() {
-  sequenceCancelToken += 1;
+function stopCurrentPlaybackOnly() {
   activeUtterance = null;
   if ('speechSynthesis' in window) {
     try {
@@ -60,6 +61,11 @@ export function stopSpeaking() {
     } catch {
       // ignore
     }
+  }
+  if (activeAudioCancel) {
+    const cancel = activeAudioCancel;
+    activeAudioCancel = null;
+    cancel();
   }
   if (activeAudioEl) {
     try {
@@ -73,6 +79,12 @@ export function stopSpeaking() {
   }
 }
 
+export function stopSpeaking() {
+  sequenceCancelToken += 1;
+  speechPlayId += 1;
+  stopCurrentPlaybackOnly();
+}
+
 function cleanTextForSpeech(text) {
   return String(text || '')
     .replace(/\(.*?\)/g, '')
@@ -82,8 +94,12 @@ function cleanTextForSpeech(text) {
     .trim();
 }
 
-function playOnlineUrl(url, rate) {
+function playOnlineUrl(url, rate, myPlayId) {
   return new Promise((resolve) => {
+    if (myPlayId !== speechPlayId) {
+      resolve(false);
+      return;
+    }
     const audio = new Audio();
     activeAudioEl = audio;
     audio.preload = 'auto';
@@ -95,17 +111,23 @@ function playOnlineUrl(url, rate) {
       settled = true;
       clearTimeout(timeoutId);
       if (activeAudioEl === audio) activeAudioEl = null;
+      if (activeAudioCancel === cancelAudio) activeAudioCancel = null;
       resolve(ok);
     };
 
-    const timeoutId = setTimeout(() => {
+    const cancelAudio = () => {
       try {
         audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
       } catch {
         // ignore
       }
       done(false);
-    }, 10000);
+    };
+    activeAudioCancel = cancelAudio;
+
+    const timeoutId = setTimeout(cancelAudio, 10000);
 
     audio.onended = () => done(true);
     audio.onerror = () => done(false);
@@ -131,22 +153,24 @@ function playOnlineUrl(url, rate) {
   });
 }
 
-async function speakViaOnlineTts(cleaned, rate) {
+async function speakViaOnlineTts(cleaned, rate, myPlayId) {
   const q = encodeURIComponent(cleaned);
   const endpoints = [
     `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=ja&q=${q}`,
     `https://dict.youdao.com/dictvoice?audio=${q}&le=jap`,
   ];
   for (const url of endpoints) {
-    const ok = await playOnlineUrl(url, rate);
+    if (myPlayId !== speechPlayId) return false;
+    const ok = await playOnlineUrl(url, rate, myPlayId);
     if (ok) return true;
+    if (myPlayId !== speechPlayId) return false;
   }
   return false;
 }
 
-function speakViaNativeSpeech(cleaned, rate) {
+function speakViaNativeSpeech(cleaned, rate, myPlayId) {
   return new Promise((resolve) => {
-    if (!('speechSynthesis' in window)) {
+    if (myPlayId !== speechPlayId || !('speechSynthesis' in window)) {
       resolve(false);
       return;
     }
@@ -190,7 +214,10 @@ function speakViaNativeSpeech(cleaned, rate) {
 
     // Small 35ms yield prevents Chromium's cancel()+speak() same-tick drop bug
     setTimeout(() => {
-      if (settled) return;
+      if (settled || myPlayId !== speechPlayId) {
+        finish(false);
+        return;
+      }
       const utter = new SpeechSynthesisUtterance(cleaned);
       activeUtterance = utter;
       utter.lang = 'ja-JP';
@@ -226,32 +253,28 @@ export async function speakJapanese(text, rate = 0.9) {
   if (!cleaned) return false;
 
   // Stop previous playback cleanly without incrementing sequence token
-  if (activeAudioEl) {
-    try {
-      activeAudioEl.pause();
-    } catch {
-      // ignore
-    }
-    activeAudioEl = null;
-  }
+  const myPlayId = ++speechPlayId;
+  stopCurrentPlaybackOnly();
 
   activeSpeechCount += 1;
   lofiPlayer.setDucked(true);
   try {
     if (preferredEngine === 'online') {
-      const ok = await speakViaOnlineTts(cleaned, rate);
-      return ok ? true : await speakViaNativeSpeech(cleaned, rate);
+      const ok = await speakViaOnlineTts(cleaned, rate, myPlayId);
+      if (ok || myPlayId !== speechPlayId) return ok;
+      return await speakViaNativeSpeech(cleaned, rate, myPlayId);
     }
 
     if (preferredEngine === 'native') {
-      const ok = await speakViaNativeSpeech(cleaned, rate);
-      return ok ? true : await speakViaOnlineTts(cleaned, rate);
+      const ok = await speakViaNativeSpeech(cleaned, rate, myPlayId);
+      if (ok || myPlayId !== speechPlayId) return ok;
+      return await speakViaOnlineTts(cleaned, rate, myPlayId);
     }
 
     // 'auto': Use real ja-JP native voice if present & working, otherwise seamless online Japanese TTS MP3!
-    const nativeOk = await speakViaNativeSpeech(cleaned, rate);
-    if (nativeOk) return true;
-    return await speakViaOnlineTts(cleaned, rate);
+    const nativeOk = await speakViaNativeSpeech(cleaned, rate, myPlayId);
+    if (nativeOk || myPlayId !== speechPlayId) return nativeOk;
+    return await speakViaOnlineTts(cleaned, rate, myPlayId);
   } finally {
     activeSpeechCount = Math.max(0, activeSpeechCount - 1);
     if (activeSpeechCount === 0) {
@@ -265,15 +288,20 @@ export async function playShadowingSequence(sentences, rate = 0.85, onStep = () 
   const token = sequenceCancelToken;
 
   for (let i = 0; i < sentences.length; i++) {
-    if (token !== sequenceCancelToken) return;
+    if (token !== sequenceCancelToken) {
+      onStep(-1);
+      return false;
+    }
     onStep(i);
     await speakJapanese(sentences[i].jp || sentences[i], rate);
-    if (token !== sequenceCancelToken) return;
+    if (token !== sequenceCancelToken) {
+      onStep(-1);
+      return false;
+    }
     await new Promise((r) => setTimeout(r, 1700));
   }
-  if (token === sequenceCancelToken) {
-    onStep(-1);
-  }
+  onStep(-1);
+  return token === sequenceCancelToken;
 }
 
 // Pleasant Web Audio API chimes for handwriting practice feedback (works 100% offline)

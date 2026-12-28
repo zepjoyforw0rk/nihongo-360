@@ -68,6 +68,7 @@ let activeSongVideoId = null;
 let activeSongItemId = null;
 let activeSongWord = '';
 let activeSongStartSec = null;
+let activeSongSeekCursor = 0;
 let activeSongPlayer = null;
 let activeSongPlayerReady = false;
 let resumeLofiAfterSong = false;
@@ -488,7 +489,7 @@ function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed
       <div class="vocaloid-card-actions">
         ${
           videoId
-            ? `<span class="muted" style="font-size:11.5px;">${tsLabel ? `🎯 มีช็อตท่อนนี้พร้อมเล่น (${tsLabel})` : 'ฟังในแอป + กด 📌 จำช็อตคำนี้ได้'}</span>
+            ? `<span class="muted" style="font-size:11.5px;" data-clip-status-for="${escapeHtml(itemKey)}">${tsLabel ? `🎯 มีช็อตท่อนนี้พร้อมเล่น (${tsLabel})` : 'ฟังในแอป + กด 📌 จำช็อตคำนี้ได้'}</span>
                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                  <button
                    type="button"
@@ -1772,7 +1773,7 @@ function renderSyncView() {
           <label class="muted" style="font-size:13px;">กระโดดไปยังวันที่ต้องการฝึก (1–360)</label>
           <div style="display:flex;gap:6px;">
             <input type="number" min="1" max="360" id="setting-jump-day" class="input" value="${state.currentDay}" />
-            <button class="ghost-btn small" id="apply-jump-day">ไปเลย</button>
+            <button class="ghost-btn small" id="apply-jump-day" style="white-space:nowrap;flex-shrink:0;">ไปเลย</button>
           </div>
         </div>
         <div>
@@ -1783,7 +1784,7 @@ function renderSyncView() {
               <option value="online" ${state.settings.audioEngine === 'online' ? 'selected' : ''}>เสียงญี่ปุ่นออนไลน์ (แนะนำบนคอม)</option>
               <option value="native" ${state.settings.audioEngine === 'native' ? 'selected' : ''}>เสียงในเครื่อง (Web Speech)</option>
             </select>
-            <button class="btn small indigo" id="test-audio-btn">🔊 ทดสอบ</button>
+            <button class="btn small indigo" id="test-audio-btn" style="white-space:nowrap;flex-shrink:0;">🔊 ทดสอบ</button>
           </div>
         </div>
       </div>
@@ -2596,14 +2597,16 @@ function bindTodayEvents() {
 
   const runShadowing = async (rate, label) => {
     showToast(`🎧 ${label} — ฟังแล้วพูดออกเสียงตามเลยครับ`);
-    await playShadowingSequence(lesson.shadowingSentences, rate, (idx) => {
+    const completed = await playShadowingSequence(lesson.shadowingSentences, rate, (idx) => {
       document.querySelectorAll('[id^="shadow-row-"]').forEach((r) => r.classList.remove('speaking'));
       if (idx >= 0) document.getElementById(`shadow-row-${idx}`)?.classList.add('speaking');
     });
-    if (currentView === 'today' && state.currentDay === lesson.day) {
+    if (completed && currentView === 'today' && state.currentDay === lesson.day) {
       state.dailyChecks[lesson.day] = { ...(state.dailyChecks[lesson.day] || {}), shadowing: true };
       logStudyMinutes(3);
       persistAndSync();
+      render();
+      showToast('🗣️ ฝึกพูดตามครบรอบแล้ว! ติ๊กผ่านให้เรียบร้อย');
     }
   };
 
@@ -2625,7 +2628,10 @@ function bindTodayEvents() {
     }
   });
 
-  document.getElementById('stop-audio-btn')?.addEventListener('click', stopSpeaking);
+  document.getElementById('stop-audio-btn')?.addEventListener('click', () => {
+    stopSpeaking();
+    document.querySelectorAll('[id^="shadow-row-"]').forEach((r) => r.classList.remove('speaking'));
+  });
 
   // Quiz
   document.getElementById('retry-quiz-btn')?.addEventListener('click', () => {
@@ -2758,8 +2764,9 @@ function bindLabEvents() {
     bindCanvasControls(labCanvas, labSelectedChar.char);
     document.getElementById('apply-custom-char')?.addEventListener('click', () => {
       const val = document.getElementById('custom-char-input')?.value.trim();
-      if (val) {
-        labSelectedChar = { char: val[0], th: 'ตัวกำหนดเอง', mnemonic: '' };
+      const firstChar = val ? Array.from(val)[0] : '';
+      if (firstChar) {
+        labSelectedChar = { char: firstChar, th: 'ตัวกำหนดเอง', mnemonic: '' };
         render();
       }
     });
@@ -3236,10 +3243,17 @@ function syncInAppSongButtons() {
     }
   });
 
-  // Also refresh ↗ YT external links so they include the latest &t=...s timestamp
+  // Also refresh ↗ YT external links and card subtitles so they reflect the latest timestamp live
   document.querySelectorAll('[data-yt-item-id][data-yt-video-id]').forEach((link) => {
     const tsInfo = getEffectiveSongTimestamp(link.dataset.ytItemId);
     link.href = buildYoutubeWatchUrl(link.dataset.ytVideoId, tsInfo.seconds);
+  });
+  document.querySelectorAll('[data-clip-status-for]').forEach((el) => {
+    const tsInfo = getEffectiveSongTimestamp(el.dataset.clipStatusFor);
+    el.textContent =
+      tsInfo.seconds !== null
+        ? `🎯 มีช็อตท่อนนี้พร้อมเล่น (${formatTimestamp(tsInfo.seconds)})`
+        : 'ฟังในแอป + กด 📌 จำช็อตคำนี้ได้';
   });
 }
 
@@ -3281,8 +3295,13 @@ function syncSongClipBar() {
 function getCurrentSongSeconds() {
   if (activeSongPlayer && activeSongPlayerReady && typeof activeSongPlayer.getCurrentTime === 'function') {
     try {
+      const pState = typeof activeSongPlayer.getPlayerState === 'function' ? activeSongPlayer.getPlayerState() : -1;
       const t = Number(activeSongPlayer.getCurrentTime());
-      if (Number.isFinite(t) && t >= 0) return t;
+      // Only trust YouTube getCurrentTime when actively playing (1), paused (2), or buffering (3)
+      // When unstarted (-1) or cued (5) on mobile before tap-to-play, YT reports 0 instead of startSec
+      if ((pState === 1 || pState === 2 || pState === 3) && Number.isFinite(t) && (t > 0 || activeSongSeekCursor === 0)) {
+        return t;
+      }
     } catch {
       // ignore
     }
@@ -3292,15 +3311,19 @@ function getCurrentSongSeconds() {
 
 function seekSongTo(seconds, { reloadIfNotReady = false } = {}) {
   const target = Math.max(0, Math.floor(Number(seconds) || 0));
+  activeSongSeekCursor = target;
   if (activeSongPlayer && activeSongPlayerReady && typeof activeSongPlayer.seekTo === 'function') {
-    try {
-      activeSongPlayer.seekTo(target, true);
-      if (typeof activeSongPlayer.playVideo === 'function') {
-        activeSongPlayer.playVideo();
+    const pState = typeof activeSongPlayer.getPlayerState === 'function' ? activeSongPlayer.getPlayerState() : -1;
+    if (pState === 1 || pState === 2 || pState === 3 || !reloadIfNotReady) {
+      try {
+        activeSongPlayer.seekTo(target, true);
+        if (typeof activeSongPlayer.playVideo === 'function') {
+          activeSongPlayer.playVideo();
+        }
+        return true;
+      } catch {
+        // fall through
       }
-      return true;
-    } catch {
-      // fall through
     }
   }
   if (reloadIfNotReady && activeSongVideoId) {
@@ -3324,6 +3347,7 @@ function saveSongTimestampForActive(seconds) {
   }
   state.songTimestamps[activeSongItemId] = clean;
   activeSongStartSec = clean;
+  activeSongSeekCursor = clean;
   saveLocalState(state);
   persistAndSync();
   syncSongClipBar();
@@ -3347,6 +3371,7 @@ function closeInAppSong({ allowResumeLofi = true } = {}) {
   activeSongItemId = null;
   activeSongWord = '';
   activeSongStartSec = null;
+  activeSongSeekCursor = 0;
 
   const dock = document.getElementById('song-player-dock');
   const mount = document.getElementById('song-player-mount');
@@ -3402,6 +3427,7 @@ function playInAppSong({ videoId, itemId = null, word = '', title, ytUrl } = {})
     activeSongItemId = itemKey;
     activeSongWord = word || '';
     activeSongStartSec = startSec;
+    activeSongSeekCursor = startSec ?? 0;
     syncSongClipBar();
     syncInAppSongButtons();
     seekSongTo(startSec ?? 0);
@@ -3428,6 +3454,7 @@ function playInAppSong({ videoId, itemId = null, word = '', title, ytUrl } = {})
   activeSongItemId = itemKey;
   activeSongWord = word || '';
   activeSongStartSec = startSec;
+  activeSongSeekCursor = startSec ?? 0;
 
   const dock = document.getElementById('song-player-dock');
   const mount = document.getElementById('song-player-mount');
@@ -3555,7 +3582,7 @@ function setupSongPlayerControls() {
 
   const handleNudge = (deltaSec) => {
     const cur = getCurrentSongSeconds();
-    const base = cur !== null ? cur : activeSongStartSec ?? 0;
+    const base = cur !== null ? cur : activeSongSeekCursor;
     const next = Math.max(0, Math.floor(base + deltaSec));
     seekSongTo(next, { reloadIfNotReady: true });
     showToast(`${deltaSec < 0 ? '⏪' : '⏩'} ไปที่ ${formatTimestamp(next)}`);
@@ -3566,7 +3593,8 @@ function setupSongPlayerControls() {
 
   const promptManualTimestamp = () => {
     if (!activeSongItemId) return;
-    const defaultVal = activeSongStartSec !== null ? formatTimestamp(activeSongStartSec) : '0:30';
+    const fallbackSec = activeSongSeekCursor > 0 ? activeSongSeekCursor : activeSongStartSec;
+    const defaultVal = fallbackSec !== null && fallbackSec !== undefined ? formatTimestamp(fallbackSec) : '0:30';
     const raw = prompt(
       `ระบุเวลาของช็อตคำว่า 「${activeSongWord || activeSongItemId}」 (เช่น 0:57 หรือ 57):`,
       defaultVal

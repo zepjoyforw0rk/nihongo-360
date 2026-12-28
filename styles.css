@@ -1750,6 +1750,15 @@ h3 {
   }
 
   .toast {
-    bottom: 84px;
+    top: 66px;
+    bottom: auto;
+    max-width: calc(100vw - 24px);
+    text-align: center;
+    border-radius: 14px;
+    transform: translateX(-50%) translateY(-14px);
+  }
+
+  .toast.show {
+    transform: translateX(-50%) translateY(0);
   }
 }
