@@ -176,6 +176,18 @@
       </div>
     </div>
     <div id="song-player-mount" class="yt-lofi-mount"></div>
+    <div id="song-clip-bar" class="song-clip-bar" hidden>
+      <div class="song-clip-info">
+        <span id="song-clip-word" class="song-clip-word jp"></span>
+        <span id="song-clip-badge" class="song-clip-badge"></span>
+      </div>
+      <div class="song-clip-controls">
+        <button type="button" class="clip-btn" id="song-replay-clip-btn" title="ย้อนกลับไปฟังช็อตคำนี้อีกครั้ง">↺ ช็อตนี้</button>
+        <button type="button" class="clip-btn" id="song-nudge-back-btn" title="ถอยหลัง 3 วินาที">-3วิ</button>
+        <button type="button" class="clip-btn" id="song-nudge-fwd-btn" title="เดินหน้า 3 วินาที">+3วิ</button>
+        <button type="button" class="clip-btn pin" id="song-pin-time-btn" title="จำวินาทีที่กำลังเล่นตอนนี้เป็นช็อตของคำนี้">📌 จำช็อตนี้</button>
+      </div>
+    </div>
     <div id="song-player-fallback" class="song-player-fallback" hidden>
       <div style="font-size:12px;margin-bottom:8px;">MV เพลงนี้เจ้าของช่องปิดการเล่นในเว็บอื่นครับ กดเปิดฟังบน YouTube แทนได้เลย</div>
       <a class="yt-song-link" id="song-fallback-link" href="#" target="_blank" rel="noopener noreferrer">▶ เปิดฟังบน YouTube</a>

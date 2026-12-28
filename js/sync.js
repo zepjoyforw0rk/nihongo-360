@@ -18,6 +18,7 @@ export function createInitialState() {
     quizScores: {}, // { [day]: { best, last, total } }
     studyLog: {}, // { 'YYYY-MM-DD': minutes }
     freeWriteTotal: 0, // Total characters completed in casual endless writing practice
+    songTimestamps: {}, // { [vocaloidItemId]: startSeconds } — user-pinned word clips
     settings: {
       tripDate: '2027-12-15',
       startDate: todayStr,
@@ -49,6 +50,7 @@ export function loadLocalState() {
     return {
       ...base,
       ...parsed,
+      songTimestamps: { ...(parsed.songTimestamps || {}) },
       settings: mergedSettings,
     };
   } catch {
@@ -98,6 +100,7 @@ export function mergeStates(a, b) {
   }
 
   const freeWriteTotal = Math.max(Number(older.freeWriteTotal || 0), Number(newer.freeWriteTotal || 0));
+  const songTimestamps = { ...(older.songTimestamps || {}), ...(newer.songTimestamps || {}) };
 
   return {
     ...createInitialState(),
@@ -109,6 +112,7 @@ export function mergeStates(a, b) {
     quizScores,
     studyLog,
     freeWriteTotal,
+    songTimestamps,
     settings: {
       ...createInitialState().settings,
       ...(older.settings || {}),

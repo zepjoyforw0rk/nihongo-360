@@ -2,7 +2,12 @@ import { HIRAGANA, KATAKANA, DAKUTEN_NOTES } from './data/kana.js';
 import { KANJI_LIST } from './data/kanji.js';
 import { TRAVEL_SCENARIOS } from './data/travel.js';
 import { VOCALOID_VOCAB, getVocaloidYoutubeUrl } from './data/vocaloid.js';
-import { getVocaloidVideoId } from './data/vocaloid_videos.js';
+import {
+  getVocaloidVideoId,
+  getPresetTimestamp,
+  formatTimestamp,
+  parseTimestampInput,
+} from './data/vocaloid_videos.js';
 import { PHASES, getDayLesson, getSrsItemsUpToDay } from './data/curriculum.js';
 import { reviewCard, getDueCards, getSrsStats } from './srs.js';
 import {
@@ -60,9 +65,39 @@ let showCloudPairQr = false;
 
 // In-app floating Vocaloid song mini-player state
 let activeSongVideoId = null;
+let activeSongItemId = null;
+let activeSongWord = '';
+let activeSongStartSec = null;
 let activeSongPlayer = null;
+let activeSongPlayerReady = false;
 let resumeLofiAfterSong = false;
 let songLoadSeq = 0;
+
+function normalizeVocaloidItemId(itemId) {
+  return itemId ? String(itemId).replace(/^voc_/, '') : null;
+}
+
+function getEffectiveSongTimestamp(itemId) {
+  const key = normalizeVocaloidItemId(itemId);
+  if (!key) return { seconds: null, source: null };
+  const userMap = state.songTimestamps || {};
+  if (typeof userMap[key] === 'number' && Number.isFinite(userMap[key]) && userMap[key] >= 0) {
+    return { seconds: Math.floor(userMap[key]), source: 'user' };
+  }
+  const preset = getPresetTimestamp(key);
+  if (preset !== null) {
+    return { seconds: preset, source: 'preset' };
+  }
+  return { seconds: null, source: null };
+}
+
+function buildYoutubeWatchUrl(videoId, startSec = null) {
+  const base = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  if (typeof startSec === 'number' && startSec > 0) {
+    return `${base}&t=${Math.floor(startSec)}s`;
+  }
+  return base;
+}
 
 // Guided multi-round writing drill state (resets per day)
 let writingDrill = {
@@ -394,8 +429,18 @@ function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed
   const isMasked = recallMode && !revealed;
   const ytUrl = getVocaloidYoutubeUrl(v);
   const videoId = getVocaloidVideoId(v);
-  const watchUrl = videoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}` : ytUrl;
-  const isPlayingHere = Boolean(videoId && activeSongVideoId === videoId);
+  const itemKey = normalizeVocaloidItemId(v.id);
+  const tsInfo = getEffectiveSongTimestamp(itemKey);
+  const tsLabel = tsInfo.seconds !== null ? formatTimestamp(tsInfo.seconds) : '';
+  const watchUrl = videoId ? buildYoutubeWatchUrl(videoId, tsInfo.seconds) : ytUrl;
+  const isPlayingHere = Boolean(videoId && activeSongItemId === itemKey && activeSongVideoId === videoId);
+  const playBtnLabel = isPlayingHere
+    ? tsLabel
+      ? `⏹ ปิดเพลง (${tsLabel})`
+      : '⏹ ปิดเพลงในแอป'
+    : tsLabel
+    ? `▶ ฟังช็อตนี้ (${tsLabel})`
+    : '▶ เล่นเพลงในแอป';
   return `
     <article class="vocaloid-card">
       <div class="vocaloid-song-bar">
@@ -443,17 +488,19 @@ function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed
       <div class="vocaloid-card-actions">
         ${
           videoId
-            ? `<span class="muted" style="font-size:11.5px;">ฟังต้นฉบับในแอป ไม่ต้องสลับจอ</span>
+            ? `<span class="muted" style="font-size:11.5px;">${tsLabel ? `🎯 มีช็อตท่อนนี้พร้อมเล่น (${tsLabel})` : 'ฟังในแอป + กด 📌 จำช็อตคำนี้ได้'}</span>
                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                  <button
                    type="button"
                    class="yt-inapp-btn ${isPlayingHere ? 'playing' : ''}"
                    data-play-yt-id="${escapeHtml(videoId)}"
+                   data-play-item-id="${escapeHtml(itemKey)}"
+                   data-play-word="${escapeHtml(v.word)}"
                    data-play-yt-title="${escapeHtml(v.song)}"
                    data-play-yt-url="${escapeHtml(watchUrl)}"
                    title="เปิดฟังเพลง ${escapeHtml(v.song)} ในแอป"
-                 >${isPlayingHere ? '⏹ ปิดเพลงในแอป' : '▶ เล่นเพลงในแอป'}</button>
-                 <a class="yt-song-link" style="padding:4px 9px;" href="${escapeHtml(watchUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1" title="เปิดเพลง ${escapeHtml(v.song)} บน YouTube">↗ YT</a>
+                 >${playBtnLabel}</button>
+                 <a class="yt-song-link" style="padding:4px 9px;" href="${escapeHtml(watchUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1" data-yt-item-id="${escapeHtml(itemKey)}" data-yt-video-id="${escapeHtml(videoId)}" title="เปิดเพลง ${escapeHtml(v.song)} บน YouTube">↗ YT</a>
                </div>`
             : `<span class="muted" style="font-size:11.5px;">เปิดฟังต้นฉบับใน YouTube</span>
                <a class="yt-song-link" href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1" title="เปิดฟังเพลง ${escapeHtml(v.song)} บน YouTube">
@@ -1211,16 +1258,24 @@ function renderSrsView() {
                     card.hookJp
                       ? (() => {
                           const srsVideoId = getVocaloidVideoId(card);
-                          const isPlayingSrs = Boolean(srsVideoId && activeSongVideoId === srsVideoId);
+                          const srsItemKey = normalizeVocaloidItemId(card.id);
+                          const tsInfo = getEffectiveSongTimestamp(srsItemKey);
+                          const tsLabel = tsInfo.seconds !== null ? formatTimestamp(tsInfo.seconds) : '';
+                          const isPlayingSrs = Boolean(srsVideoId && activeSongItemId === srsItemKey && activeSongVideoId === srsVideoId);
                           const watchUrl = srsVideoId
-                            ? `https://www.youtube.com/watch?v=${encodeURIComponent(srsVideoId)}`
+                            ? buildYoutubeWatchUrl(srsVideoId, tsInfo.seconds)
                             : getVocaloidYoutubeUrl(card);
+                          const compactLabel = isPlayingSrs
+                            ? '⏹ ปิดเพลง'
+                            : tsLabel
+                            ? `▶ ช็อตนี้ (${tsLabel})`
+                            : '▶ เล่นในแอป';
                           return `<div style="margin-top:4px;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;">
                             <span class="jp" style="font-size:14px;font-weight:600;">「${escapeHtml(card.hookJp)}」</span>
                             <button class="speak-btn" style="padding:2px 8px;font-size:11.5px;" data-speak="${escapeHtml(card.hookJp)}">🔊 ฟังท่อน</button>
                             ${
                               srsVideoId
-                                ? `<button type="button" class="yt-inapp-btn ${isPlayingSrs ? 'playing' : ''}" style="padding:2px 9px;font-size:11.5px;" data-compact="1" data-play-yt-id="${escapeHtml(srsVideoId)}" data-play-yt-title="${escapeHtml(card.song)}" data-play-yt-url="${escapeHtml(watchUrl)}">${isPlayingSrs ? '⏹ ปิดเพลง' : '▶ เล่นในแอป'}</button>`
+                                ? `<button type="button" class="yt-inapp-btn ${isPlayingSrs ? 'playing' : ''}" style="padding:2px 9px;font-size:11.5px;" data-compact="1" data-play-yt-id="${escapeHtml(srsVideoId)}" data-play-item-id="${escapeHtml(srsItemKey)}" data-play-word="${escapeHtml(card.front)}" data-play-yt-title="${escapeHtml(card.song)}" data-play-yt-url="${escapeHtml(watchUrl)}">${compactLabel}</button>`
                                 : `<a class="yt-song-link" style="padding:2px 9px;font-size:11.5px;" href="${escapeHtml(watchUrl)}" target="_blank" rel="noopener noreferrer" data-yt-song-link="1">▶ ฟังบน YouTube</a>`
                             }
                           </div>
@@ -1956,6 +2011,8 @@ function handlePlayInAppSongClick(e) {
   const btn = e.currentTarget;
   playInAppSong({
     videoId: btn.dataset.playYtId,
+    itemId: btn.dataset.playItemId || null,
+    word: btn.dataset.playWord || '',
     title: btn.dataset.playYtTitle,
     ytUrl: btn.dataset.playYtUrl,
   });
@@ -3153,17 +3210,126 @@ function setupLofiControls() {
 // ==========================================
 function syncInAppSongButtons() {
   document.querySelectorAll('[data-play-yt-id]').forEach((btn) => {
-    const isPlaying = Boolean(activeSongVideoId && btn.dataset.playYtId === activeSongVideoId);
+    const btnItem = normalizeVocaloidItemId(btn.dataset.playItemId);
+    const tsInfo = getEffectiveSongTimestamp(btnItem);
+    const tsLabel = tsInfo.seconds !== null ? formatTimestamp(tsInfo.seconds) : '';
+    const isPlaying = Boolean(
+      activeSongVideoId &&
+        btn.dataset.playYtId === activeSongVideoId &&
+        (!btnItem || !activeSongItemId || btnItem === activeSongItemId)
+    );
     btn.classList.toggle('playing', isPlaying);
     const compact = btn.dataset.compact === '1';
-    btn.textContent = isPlaying
-      ? compact
-        ? '⏹ ปิดเพลง'
-        : '⏹ ปิดเพลงในแอป'
-      : compact
-      ? '▶ เล่นในแอป'
-      : '▶ เล่นเพลงในแอป';
+    if (isPlaying) {
+      btn.textContent = compact ? '⏹ ปิดเพลง' : tsLabel ? `⏹ ปิดเพลง (${tsLabel})` : '⏹ ปิดเพลงในแอป';
+    } else {
+      btn.textContent = compact
+        ? tsLabel
+          ? `▶ ช็อตนี้ (${tsLabel})`
+          : '▶ เล่นในแอป'
+        : tsLabel
+        ? `▶ ฟังช็อตนี้ (${tsLabel})`
+        : '▶ เล่นเพลงในแอป';
+    }
+    if (btn.dataset.playYtId) {
+      btn.dataset.playYtUrl = buildYoutubeWatchUrl(btn.dataset.playYtId, tsInfo.seconds);
+    }
   });
+
+  // Also refresh ↗ YT external links so they include the latest &t=...s timestamp
+  document.querySelectorAll('[data-yt-item-id][data-yt-video-id]').forEach((link) => {
+    const tsInfo = getEffectiveSongTimestamp(link.dataset.ytItemId);
+    link.href = buildYoutubeWatchUrl(link.dataset.ytVideoId, tsInfo.seconds);
+  });
+}
+
+function syncSongClipBar() {
+  const bar = document.getElementById('song-clip-bar');
+  const wordEl = document.getElementById('song-clip-word');
+  const badgeEl = document.getElementById('song-clip-badge');
+  const openYtBtn = document.getElementById('song-open-yt-btn');
+  const fallbackLink = document.getElementById('song-fallback-link');
+  if (!bar) return;
+
+  if (!activeSongVideoId || !activeSongItemId) {
+    bar.hidden = true;
+    return;
+  }
+
+  const tsInfo = getEffectiveSongTimestamp(activeSongItemId);
+  activeSongStartSec = tsInfo.seconds;
+
+  bar.hidden = false;
+  if (wordEl) {
+    wordEl.textContent = activeSongWord ? `🎯 ${activeSongWord}` : '🎯 ช็อตคำศัพท์';
+  }
+  if (badgeEl) {
+    if (tsInfo.seconds !== null) {
+      badgeEl.textContent = `${tsInfo.source === 'user' ? '📌' : '⏱'} ${formatTimestamp(tsInfo.seconds)}`;
+      badgeEl.title = 'แตะเพื่อแก้เวลาแบบพิมพ์เอง';
+    } else {
+      badgeEl.textContent = 'ยังไม่ปักหมุด';
+      badgeEl.title = 'กด "📌 จำช็อตนี้" ตอนถึงท่อนคำนี้ หรือแตะเพื่อกรอกเวลา';
+    }
+  }
+
+  const watchUrl = buildYoutubeWatchUrl(activeSongVideoId, tsInfo.seconds);
+  if (openYtBtn) openYtBtn.href = watchUrl;
+  if (fallbackLink) fallbackLink.href = watchUrl;
+}
+
+function getCurrentSongSeconds() {
+  if (activeSongPlayer && activeSongPlayerReady && typeof activeSongPlayer.getCurrentTime === 'function') {
+    try {
+      const t = Number(activeSongPlayer.getCurrentTime());
+      if (Number.isFinite(t) && t >= 0) return t;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+function seekSongTo(seconds, { reloadIfNotReady = false } = {}) {
+  const target = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (activeSongPlayer && activeSongPlayerReady && typeof activeSongPlayer.seekTo === 'function') {
+    try {
+      activeSongPlayer.seekTo(target, true);
+      if (typeof activeSongPlayer.playVideo === 'function') {
+        activeSongPlayer.playVideo();
+      }
+      return true;
+    } catch {
+      // fall through
+    }
+  }
+  if (reloadIfNotReady && activeSongVideoId) {
+    const iframe = document.getElementById('song-player-iframe');
+    if (iframe) {
+      const url = new URL(iframe.src);
+      url.searchParams.set('start', String(target));
+      url.searchParams.set('autoplay', '1');
+      iframe.src = url.toString();
+      return true;
+    }
+  }
+  return false;
+}
+
+function saveSongTimestampForActive(seconds) {
+  if (!activeSongItemId) return;
+  const clean = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (!state.songTimestamps || typeof state.songTimestamps !== 'object') {
+    state.songTimestamps = {};
+  }
+  state.songTimestamps[activeSongItemId] = clean;
+  activeSongStartSec = clean;
+  saveLocalState(state);
+  persistAndSync();
+  syncSongClipBar();
+  syncInAppSongButtons();
+  const label = formatTimestamp(clean);
+  showToast(`📌 จำช็อตคำว่า 「${activeSongWord || activeSongItemId}」 ที่ ${label} แล้ว!`);
 }
 
 function closeInAppSong({ allowResumeLofi = true } = {}) {
@@ -3176,14 +3342,20 @@ function closeInAppSong({ allowResumeLofi = true } = {}) {
     }
     activeSongPlayer = null;
   }
+  activeSongPlayerReady = false;
   activeSongVideoId = null;
+  activeSongItemId = null;
+  activeSongWord = '';
+  activeSongStartSec = null;
 
   const dock = document.getElementById('song-player-dock');
   const mount = document.getElementById('song-player-mount');
+  const clipBar = document.getElementById('song-clip-bar');
   const fallback = document.getElementById('song-player-fallback');
   const minBtn = document.getElementById('song-minimize-btn');
 
   if (mount) mount.innerHTML = '';
+  if (clipBar) clipBar.hidden = true;
   if (fallback) fallback.hidden = true;
   if (dock) {
     dock.classList.remove('minimized');
@@ -3204,11 +3376,15 @@ function closeInAppSong({ allowResumeLofi = true } = {}) {
   }
 }
 
-function playInAppSong({ videoId, title, ytUrl } = {}) {
+function playInAppSong({ videoId, itemId = null, word = '', title, ytUrl } = {}) {
   if (!videoId) return;
 
-  // Clicking the currently playing song toggles it off cleanly
-  if (activeSongVideoId === videoId) {
+  const itemKey = normalizeVocaloidItemId(itemId);
+  const tsInfo = getEffectiveSongTimestamp(itemKey);
+  const startSec = tsInfo.seconds;
+
+  // Clicking the exact same playing word/song toggles it off cleanly
+  if (activeSongVideoId === videoId && (!itemKey || activeSongItemId === itemKey)) {
     closeInAppSong({ allowResumeLofi: true });
     return;
   }
@@ -3221,6 +3397,22 @@ function playInAppSong({ videoId, title, ytUrl } = {}) {
     lofiPlayer.stop();
   }
 
+  // Fast path: switching to another word within the SAME already-ready MV -> seek instantly!
+  if (activeSongVideoId === videoId && activeSongPlayer && activeSongPlayerReady) {
+    activeSongItemId = itemKey;
+    activeSongWord = word || '';
+    activeSongStartSec = startSec;
+    syncSongClipBar();
+    syncInAppSongButtons();
+    seekSongTo(startSec ?? 0);
+    showToast(
+      startSec !== null
+        ? `🎯 กระโดดไปช็อต 「${word || title}」 (${formatTimestamp(startSec)}) แล้ว!`
+        : `🎵 เปิด ${title || 'เพลงต้นฉบับ'} ในแอปแล้ว`
+    );
+    return;
+  }
+
   const seq = ++songLoadSeq;
   if (activeSongPlayer) {
     try {
@@ -3230,8 +3422,12 @@ function playInAppSong({ videoId, title, ytUrl } = {}) {
     }
     activeSongPlayer = null;
   }
+  activeSongPlayerReady = false;
 
   activeSongVideoId = videoId;
+  activeSongItemId = itemKey;
+  activeSongWord = word || '';
+  activeSongStartSec = startSec;
 
   const dock = document.getElementById('song-player-dock');
   const mount = document.getElementById('song-player-mount');
@@ -3241,7 +3437,7 @@ function playInAppSong({ videoId, title, ytUrl } = {}) {
   const fallbackLink = document.getElementById('song-fallback-link');
   const minBtn = document.getElementById('song-minimize-btn');
 
-  const directUrl = ytUrl || `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  const directUrl = buildYoutubeWatchUrl(videoId, startSec) || ytUrl;
 
   if (titleEl) titleEl.textContent = `🎵 ${title || 'กำลังเล่นเพลง'}`;
   if (openYtBtn) openYtBtn.href = directUrl;
@@ -3256,6 +3452,8 @@ function playInAppSong({ videoId, title, ytUrl } = {}) {
     minBtn.title = 'ซ่อนจอวิดีโอ (เพลงยังเล่นต่อ)';
   }
 
+  syncSongClipBar();
+
   if (mount) {
     const params = new URLSearchParams({
       enablejsapi: '1',
@@ -3265,6 +3463,9 @@ function playInAppSong({ videoId, title, ytUrl } = {}) {
       rel: '0',
       modestbranding: '1',
     });
+    if (typeof startSec === 'number' && startSec > 0) {
+      params.set('start', String(startSec));
+    }
     if (window.location.origin && window.location.origin.startsWith('http')) {
       params.set('origin', window.location.origin);
     }
@@ -3289,7 +3490,11 @@ function playInAppSong({ videoId, title, ytUrl } = {}) {
           events: {
             onReady: (ev) => {
               if (seq !== songLoadSeq) return;
+              activeSongPlayerReady = true;
               try {
+                if (typeof activeSongStartSec === 'number' && activeSongStartSec > 0) {
+                  ev.target.seekTo(activeSongStartSec, true);
+                }
                 ev.target.playVideo();
               } catch {
                 // mobile browsers may require tapping play inside iframe
@@ -3308,7 +3513,11 @@ function playInAppSong({ videoId, title, ytUrl } = {}) {
   }
 
   syncInAppSongButtons();
-  showToast(`🎵 เปิด ${title || 'เพลงต้นฉบับ'} ในแอปแล้ว (กด — เพื่อย่อจอได้)`);
+  showToast(
+    startSec !== null
+      ? `🎯 เปิดช็อต 「${word || title}」 ที่ ${formatTimestamp(startSec)} แล้ว (กด ↺ ฟังซ้ำ หรือ 📌 ปรับเวลาได้)`
+      : `🎵 เปิด ${title || 'เพลงต้นฉบับ'} ในแอปแล้ว (พอถึงท่อนคำนี้กด 📌 จำช็อตนี้ได้เลย)`
+  );
 }
 
 function setupSongPlayerControls() {
@@ -3317,6 +3526,11 @@ function setupSongPlayerControls() {
   const closeBtn = document.getElementById('song-close-btn');
   const openYtBtn = document.getElementById('song-open-yt-btn');
   const fallbackLink = document.getElementById('song-fallback-link');
+  const replayBtn = document.getElementById('song-replay-clip-btn');
+  const nudgeBackBtn = document.getElementById('song-nudge-back-btn');
+  const nudgeFwdBtn = document.getElementById('song-nudge-fwd-btn');
+  const pinBtn = document.getElementById('song-pin-time-btn');
+  const badgeEl = document.getElementById('song-clip-badge');
 
   closeBtn?.addEventListener('click', () => {
     closeInAppSong({ allowResumeLofi: true });
@@ -3328,6 +3542,59 @@ function setupSongPlayerControls() {
     minBtn.textContent = min ? '📺' : '—';
     minBtn.title = min ? 'แสดงจอวิดีโอ' : 'ซ่อนจอวิดีโอ (เพลงยังเล่นต่อ)';
   });
+
+  replayBtn?.addEventListener('click', () => {
+    const target = activeSongStartSec !== null ? activeSongStartSec : 0;
+    seekSongTo(target, { reloadIfNotReady: true });
+    showToast(
+      activeSongStartSec !== null
+        ? `↺ ย้อนฟังช็อต 「${activeSongWord || 'คำนี้'}」 (${formatTimestamp(target)})`
+        : '↺ ย้อนไปต้นเพลง (พอถึงท่อนที่ต้องการกด 📌 จำช็อตนี้ได้เลย)'
+    );
+  });
+
+  const handleNudge = (deltaSec) => {
+    const cur = getCurrentSongSeconds();
+    const base = cur !== null ? cur : activeSongStartSec ?? 0;
+    const next = Math.max(0, Math.floor(base + deltaSec));
+    seekSongTo(next, { reloadIfNotReady: true });
+    showToast(`${deltaSec < 0 ? '⏪' : '⏩'} ไปที่ ${formatTimestamp(next)}`);
+  };
+
+  nudgeBackBtn?.addEventListener('click', () => handleNudge(-3));
+  nudgeFwdBtn?.addEventListener('click', () => handleNudge(3));
+
+  const promptManualTimestamp = () => {
+    if (!activeSongItemId) return;
+    const defaultVal = activeSongStartSec !== null ? formatTimestamp(activeSongStartSec) : '0:30';
+    const raw = prompt(
+      `ระบุเวลาของช็อตคำว่า 「${activeSongWord || activeSongItemId}」 (เช่น 0:57 หรือ 57):`,
+      defaultVal
+    );
+    if (raw === null) return;
+    const parsed = parseTimestampInput(raw);
+    if (parsed === null) {
+      showToast('❌ รูปแบบเวลาไม่ถูกต้อง (กรอกเป็น นาที:วินาที เช่น 1:05 หรือจำนวนวินาที เช่น 65)');
+      return;
+    }
+    saveSongTimestampForActive(parsed);
+    seekSongTo(parsed, { reloadIfNotReady: true });
+  };
+
+  pinBtn?.addEventListener('click', () => {
+    if (!activeSongItemId) return;
+    const cur = getCurrentSongSeconds();
+    if (cur !== null && cur > 0) {
+      saveSongTimestampForActive(Math.floor(cur));
+    } else {
+      promptManualTimestamp();
+    }
+  });
+
+  if (badgeEl) {
+    badgeEl.style.cursor = 'pointer';
+    badgeEl.addEventListener('click', promptManualTimestamp);
+  }
 
   const handleOpenExternal = () => {
     closeInAppSong({ allowResumeLofi: false });

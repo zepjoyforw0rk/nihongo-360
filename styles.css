@@ -1517,8 +1517,87 @@ h3 {
   border-top: 1px solid var(--border);
 }
 
-.song-player-dock.minimized .song-player-fallback {
+.song-player-dock.minimized .song-player-fallback,
+.song-player-dock.minimized .song-clip-bar {
   display: none;
+}
+
+.song-clip-bar {
+  padding: 7px 9px 8px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.song-clip-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.song-clip-word {
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song-clip-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--miku);
+  background: var(--miku-soft);
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.song-clip-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.clip-btn {
+  flex: 1 1 auto;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.clip-btn:hover {
+  border-color: var(--miku);
+}
+
+.clip-btn.pin {
+  background: var(--miku-soft);
+  border-color: rgba(18, 168, 157, 0.45);
+  color: var(--miku);
+}
+
+.clip-btn.pin:hover {
+  background: var(--miku);
+  color: #fff;
+}
+
+@media (max-width: 860px) {
+  .song-player-dock:not(.minimized) {
+    width: 244px;
+  }
 }
 
 /* Bonus 40-min Study Booster */

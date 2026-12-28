@@ -109,3 +109,63 @@ export function getVocaloidVideoId(item) {
   }
   return null;
 }
+
+// Verified lyric-line timestamps (in integer seconds) from synced .lrc timing sheets
+// Users can also pin or fine-tune any card's exact timestamp in-app via "📌 จำช็อตนี้"
+export const VOCALOID_PRESET_TIMESTAMPS = {
+  miku01: 57, // 千本桜 — 「千本桜 夜ニ紛レ」 (0:57)
+  miku02: 65, // ワールドイズマイン — 「世界でいちばんおひめさま」 chorus (1:05)
+  miku03: 24, // Tell Your World — 「形のない気持ち」 (0:24)
+  miku05: 81, // ローリンガール — 「もう一回、もう一回。」 (1:21)
+  miku07: 34, // ぽっぴっぽー — 「野菜ジュース」 (0:34)
+  miku10: 63, // ゴーストルール — 「嘘憑きだって知るんだよ」 (1:03)
+  miku12: 15, // Hand in Hand — 「Hand in hand 君のその手は」 (0:15)
+  miku13: 79, // 39みゅーじっく! — 「39みゅーじっく！」 chorus (1:19)
+  miku16: 9, // ラグトレイン — 「離れ離れの街を繋ぐ列車」 (0:09)
+  miku17: 1, // シャルル — 「さよならはあなたから言った」 (0:01)
+  miku18: 50, // 神っぽいな — 「神っぽいな それ 卑怯」 (0:50)
+  miku21: 62, // 愛して愛して愛して — 「愛して 愛して もっともっと」 (1:02)
+  miku22: 23, // メズマライザー — 「最上級の逃避行」 (0:23)
+  miku24: 56, // ヴァンパイア — 「いいの？吸っちゃっていいの？」 chorus (0:56)
+  miku25: 28, // マトリョシカ — 「頭痛が歌うパッケージ」 (0:28)
+  miku27: 60, // 千本桜 — 「君の声も届かないよ」 (1:00)
+  miku28: 64, // Tell Your World — 「君に伝えたい言葉」 (1:04)
+  miku46: 28, // ワールドイズマイン — 「いつもと違う髪形に気が付くこと」 (0:28)
+  miku47: 74, // Tell Your World — 「全て繋げてく どこにだって」 (1:14)
+  miku102: 96, // ローリンガール — 「息を止めるの、いま。」 (1:36)
+  miku104: 74, // ローリンガール — 「間違い探しに終われば」 (1:14)
+  miku131: 75, // ロストワンの号哭 — 「黒板のこの漢字が読めますか」 (1:15)
+  miku310: 180, // ワールドイズマイン — 「いちごの乗ったショートケーキ」 (3:00)
+  miku311: 183, // ワールドイズマイン — 「こだわりたまごのとろけるプリン」 (3:03)
+};
+
+export function getPresetTimestamp(itemId) {
+  if (!itemId) return null;
+  const key = String(itemId).replace(/^voc_/, '');
+  const val = VOCALOID_PRESET_TIMESTAMPS[key];
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.floor(val) : null;
+}
+
+export function formatTimestamp(sec) {
+  if (sec === null || sec === undefined || Number.isNaN(Number(sec))) return '';
+  const total = Math.max(0, Math.floor(Number(sec)));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export function parseTimestampInput(raw) {
+  const str = String(raw ?? '').trim();
+  if (!str) return null;
+  if (/^\d+$/.test(str)) {
+    const n = Number(str);
+    return Number.isFinite(n) && n >= 0 && n <= 3600 ? Math.floor(n) : null;
+  }
+  const m = str.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!m) return null;
+  const mins = Number(m[1]);
+  const secs = Number(m[2]);
+  if (secs >= 60) return null;
+  return mins * 60 + secs;
+}
+
