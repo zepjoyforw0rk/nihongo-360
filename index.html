@@ -71,9 +71,10 @@
           </button>
           <div class="lofi-extra">
             <select id="lofi-track-side" class="select lofi-select" aria-label="เลือกแนวเพลง Lofi">
-              <option value="tokyo">🌧️ Tokyo Rain</option>
-              <option value="kyoto">🍵 Kyoto Cafe</option>
-              <option value="midnight">🌙 Midnight Study</option>
+              <option value="yt_miku">🎧 STUDY WITH MIKU</option>
+              <option value="tokyo">🌧️ Tokyo Rain (ออฟไลน์)</option>
+              <option value="kyoto">🍵 Kyoto Cafe (ออฟไลน์)</option>
+              <option value="midnight">🌙 Midnight Study (ออฟไลน์)</option>
             </select>
             <div class="lofi-vol-row">
               <span style="font-size:12px;">🔈</span>
@@ -117,6 +118,7 @@
       <div class="mobile-lofi-bar" id="mobile-lofi-bar" hidden>
         <span class="lofi-dot active"></span>
         <select id="lofi-track-mobile" class="select lofi-select" aria-label="เลือกแนวเพลง Lofi">
+          <option value="yt_miku">🎧 STUDY WITH MIKU</option>
           <option value="tokyo">🌧️ Tokyo Rain</option>
           <option value="kyoto">🍵 Kyoto Cafe</option>
           <option value="midnight">🌙 Midnight Study</option>
@@ -148,6 +150,19 @@
         <span>✈️</span><small>เที่ยว</small>
       </button>
     </nav>
+  </div>
+
+  <!-- Floating Compact YouTube Lofi Player Dock (STUDY WITH MIKU / custom YouTube) -->
+  <div id="yt-lofi-dock" class="yt-lofi-dock" hidden>
+    <div class="yt-lofi-header">
+      <span class="yt-lofi-title">🎧 STUDY WITH MIKU</span>
+      <div class="yt-lofi-actions">
+        <button class="yt-mini-btn" id="yt-change-url-btn" title="เปลี่ยนลิงก์ YouTube Lofi">🔗</button>
+        <button class="yt-mini-btn" id="yt-minimize-btn" title="ซ่อน/แสดงจอวิดีโอ (เพลงยังเล่นต่อ)">—</button>
+        <button class="yt-mini-btn" id="yt-close-btn" title="ปิดเพลง">✕</button>
+      </div>
+    </div>
+    <div id="yt-lofi-mount" class="yt-lofi-mount"></div>
   </div>
 
   <!-- Toast notification -->

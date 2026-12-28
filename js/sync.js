@@ -26,7 +26,8 @@ export function createInitialState() {
       speechRate: 0.85,
       audioEngine: 'auto',
       theme: 'light',
-      lofiTrack: 'tokyo',
+      lofiTrack: 'yt_miku',
+      lofiYoutubeId: 'gdssxLx7ofs',
       lofiVolume: 0.35,
     },
     updatedAt: Date.now(),
@@ -39,10 +40,16 @@ export function loadLocalState() {
     if (!raw) return createInitialState();
     const parsed = JSON.parse(raw);
     const base = createInitialState();
+    const mergedSettings = { ...base.settings, ...(parsed.settings || {}) };
+    // Upgrade older saves that predated STUDY WITH MIKU YouTube Lofi default
+    if (!parsed.settings?.lofiYoutubeId) {
+      mergedSettings.lofiTrack = 'yt_miku';
+      mergedSettings.lofiYoutubeId = 'gdssxLx7ofs';
+    }
     return {
       ...base,
       ...parsed,
-      settings: { ...base.settings, ...(parsed.settings || {}) },
+      settings: mergedSettings,
     };
   } catch {
     return createInitialState();

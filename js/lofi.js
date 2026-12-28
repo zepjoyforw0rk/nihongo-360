@@ -1,12 +1,34 @@
-// Procedural Warm Lofi Study Music Engine (100% Web Audio API, works offline & zero CORS issues)
-// Features 3 chill presets, warm Rhodes chords, soft brushed groove, subtle rain/vinyl texture,
-// and automatic smooth ducking whenever Japanese TTS audio is speaking.
+// Hybrid Lofi Study Music Engine:
+// 1) YouTube IFrame Player API (default: "STUDY WITH MIKU - part1" gdssxLx7ofs, plus custom YouTube URLs)
+// 2) Built-in Offline Procedural Web Audio Lofi Synth (Tokyo Rain, Kyoto Cafe, Midnight Study)
+// Both engines share unified Play/Pause, Volume, and smooth Auto-Ducking during Japanese TTS playback.
+
+export const DEFAULT_YT_VIDEO_ID = 'gdssxLx7ofs';
 
 export const LOFI_TRACKS = [
-  { id: 'tokyo', name: 'Tokyo Rain', label: '🌧️ Tokyo Rain (ฝนตกโตเกียว)', bpm: 72, drums: true, ambience: 'rain' },
-  { id: 'kyoto', name: 'Kyoto Cafe', label: '🍵 Kyoto Cafe (คาเฟ่เกียวโต)', bpm: 76, drums: true, ambience: 'vinyl' },
-  { id: 'midnight', name: 'Midnight Study', label: '🌙 Midnight Study (เปียโนดึกสงบ)', bpm: 64, drums: false, ambience: 'vinyl' },
+  { id: 'yt_miku', name: 'STUDY WITH MIKU', label: '🎧 STUDY WITH MIKU (YouTube)', kind: 'youtube', youtubeId: DEFAULT_YT_VIDEO_ID },
+  { id: 'tokyo', name: 'Tokyo Rain', label: '🌧️ Tokyo Rain (ออฟไลน์)', kind: 'synth', bpm: 72, drums: true, ambience: 'rain' },
+  { id: 'kyoto', name: 'Kyoto Cafe', label: '🍵 Kyoto Cafe (ออฟไลน์)', kind: 'synth', bpm: 76, drums: true, ambience: 'vinyl' },
+  { id: 'midnight', name: 'Midnight Study', label: '🌙 Midnight Study (ออฟไลน์)', kind: 'synth', bpm: 64, drums: false, ambience: 'vinyl' },
 ];
+
+export function extractYouTubeId(input) {
+  const str = String(input || '').trim();
+  if (!str) return null;
+  if (/^[a-zA-Z0-9_-]{11}$/.test(str)) return str;
+  const patterns = [
+    /[?&]v=([a-zA-Z0-9_-]{11})/,
+    /youtu\.be\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/live\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const re of patterns) {
+    const m = str.match(re);
+    if (m) return m[1];
+  }
+  return null;
+}
 
 // MIDI note number to Hz
 function midiToHz(midi) {
@@ -14,79 +36,142 @@ function midiToHz(midi) {
 }
 
 const PROGRESSIONS = {
-  // Key of C / Am nostalgic jazzy progression
   tokyo: {
     chords: [
-      { bass: 41, notes: [53, 57, 60, 64, 67] }, // Fmaj9
-      { bass: 40, notes: [52, 55, 59, 62, 67] }, // Em7
-      { bass: 38, notes: [50, 53, 57, 60, 64] }, // Dm9
-      { bass: 36, notes: [48, 52, 55, 59, 62] }, // Cmaj9
+      { bass: 41, notes: [53, 57, 60, 64, 67] },
+      { bass: 40, notes: [52, 55, 59, 62, 67] },
+      { bass: 38, notes: [50, 53, 57, 60, 64] },
+      { bass: 36, notes: [48, 52, 55, 59, 62] },
     ],
-    scale: [64, 67, 69, 72, 74, 76, 79], // C major pentatonic
+    scale: [64, 67, 69, 72, 74, 76, 79],
   },
-  // Key of Eb / Cm warm Japanese cafe chords
   kyoto: {
     chords: [
-      { bass: 44, notes: [56, 60, 63, 67] }, // Abmaj7
-      { bass: 43, notes: [55, 58, 62, 65] }, // Gm7
-      { bass: 41, notes: [53, 56, 60, 63, 67] }, // Fm9
-      { bass: 39, notes: [51, 55, 58, 62, 65] }, // Ebmaj9
+      { bass: 44, notes: [56, 60, 63, 67] },
+      { bass: 43, notes: [55, 58, 62, 65] },
+      { bass: 41, notes: [53, 56, 60, 63, 67] },
+      { bass: 39, notes: [51, 55, 58, 62, 65] },
     ],
-    scale: [63, 65, 67, 70, 72, 75, 77], // Eb major pentatonic
+    scale: [63, 65, 67, 70, 72, 75, 77],
   },
-  // Ultra-calm ambient midnight study pads
   midnight: {
     chords: [
-      { bass: 36, notes: [48, 55, 59, 62, 64] }, // Cmaj9
-      { bass: 33, notes: [45, 52, 55, 59, 60] }, // Am9
-      { bass: 41, notes: [53, 57, 60, 64] }, // Fmaj7
-      { bass: 43, notes: [55, 59, 62, 64, 69] }, // G6/9
+      { bass: 36, notes: [48, 55, 59, 62, 64] },
+      { bass: 33, notes: [45, 52, 55, 59, 60] },
+      { bass: 41, notes: [53, 57, 60, 64] },
+      { bass: 43, notes: [55, 59, 62, 64, 69] },
     ],
     scale: [60, 64, 67, 69, 71, 74],
   },
 };
 
+let ytApiPromise = null;
+function loadYouTubeIframeApi() {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (ytApiPromise) return ytApiPromise;
+  ytApiPromise = new Promise((resolve, reject) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    const timeout = setTimeout(() => reject(new Error('YouTube API timeout')), 10000);
+    window.onYouTubeIframeAPIReady = () => {
+      clearTimeout(timeout);
+      if (typeof prev === 'function') prev();
+      resolve(window.YT);
+    };
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    tag.async = true;
+    tag.onerror = () => {
+      clearTimeout(timeout);
+      ytApiPromise = null;
+      reject(new Error('YouTube API failed to load'));
+    };
+    document.head.appendChild(tag);
+  });
+  return ytApiPromise;
+}
+
 class LofiPlayer {
   constructor() {
-    this.ctx = null;
     this.playing = false;
-    this.trackId = 'tokyo';
+    this.trackId = 'yt_miku';
+    this.customYoutubeId = DEFAULT_YT_VIDEO_ID;
     this.volume = 0.35; // gentle default
     this.ducked = false;
 
+    // Web Audio synth state
+    this.ctx = null;
     this.musicBus = null;
     this.duckGain = null;
     this.masterGain = null;
     this.ambienceNode = null;
     this.ambienceGain = null;
     this.noiseBuffer = null;
-
     this.schedulerId = null;
-    this.stepIndex = 0; // 16th-note steps (16 steps per bar, 4 bars = 64 steps)
+    this.stepIndex = 0;
     this.nextNoteTime = 0;
+
+    // YouTube IFrame Player state
+    this.ytMountEl = null;
+    this.ytPlayer = null;
+    this.ytReady = false;
+    this.ytLoadedVideoId = null;
+    this.ytWantPlay = false;
+
     this._listeners = new Set();
+    this._errorListeners = new Set();
   }
 
   onChange(cb) {
     this._listeners.add(cb);
   }
 
+  onError(cb) {
+    this._errorListeners.add(cb);
+  }
+
   _emit() {
     this._listeners.forEach((cb) => cb(this.getState()));
   }
 
+  _emitError(msg) {
+    this._errorListeners.forEach((cb) => cb(msg));
+  }
+
+  setYouTubeMount(el) {
+    this.ytMountEl = el;
+  }
+
+  getTrack() {
+    return LOFI_TRACKS.find((t) => t.id === this.trackId) || LOFI_TRACKS[0];
+  }
+
+  isYouTubeTrack() {
+    return this.getTrack().kind === 'youtube';
+  }
+
+  getActiveYouTubeId() {
+    return this.customYoutubeId || DEFAULT_YT_VIDEO_ID;
+  }
+
   getState() {
+    const track = this.getTrack();
     return {
       playing: this.playing,
       trackId: this.trackId,
+      isYouTube: track.kind === 'youtube',
+      youtubeId: this.getActiveYouTubeId(),
       volume: this.volume,
-      track: LOFI_TRACKS.find((t) => t.id === this.trackId) || LOFI_TRACKS[0],
+      track,
     };
   }
 
-  configure({ trackId, volume } = {}) {
+  configure({ trackId, volume, customYoutubeId } = {}) {
     if (trackId && LOFI_TRACKS.some((t) => t.id === trackId)) {
       this.trackId = trackId;
+    }
+    if (customYoutubeId) {
+      const parsed = extractYouTubeId(customYoutubeId);
+      if (parsed) this.customYoutubeId = parsed;
     }
     if (volume !== undefined && !Number.isNaN(Number(volume))) {
       this.volume = Math.max(0.05, Math.min(1, Number(volume)));
@@ -95,6 +180,172 @@ class LofiPlayer {
     this._emit();
   }
 
+  setCustomYouTubeUrl(urlOrId) {
+    const id = extractYouTubeId(urlOrId);
+    if (!id) return null;
+    this.customYoutubeId = id;
+    this.trackId = 'yt_miku';
+    if (this.playing) {
+      this._stopSynth();
+      this._startYouTube(true);
+    } else if (this.ytPlayer && this.ytReady) {
+      try {
+        this.ytPlayer.cueVideoById(id);
+        this.ytLoadedVideoId = id;
+      } catch {
+        // ignore
+      }
+    }
+    this._emit();
+    return id;
+  }
+
+  // ==========================
+  // YOUTUBE IFRAME ENGINE
+  // ==========================
+  _buildEmbedSrc(videoId, autoplay = true) {
+    const params = new URLSearchParams({
+      enablejsapi: '1',
+      autoplay: autoplay ? '1' : '0',
+      loop: '1',
+      playlist: videoId,
+      playsinline: '1',
+      controls: '1',
+      rel: '0',
+      modestbranding: '1',
+    });
+    if (window.location.origin && window.location.origin.startsWith('http')) {
+      params.set('origin', window.location.origin);
+    }
+    return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+  }
+
+  async _startYouTube(forceReload = false) {
+    if (!this.ytMountEl) return false;
+    const videoId = this.getActiveYouTubeId();
+    this.ytWantPlay = true;
+
+    // Create explicit iframe WITH referrerpolicy="strict-origin-when-cross-origin"
+    // so YouTube works even while the page uses meta referrer="no-referrer" for Google TTS!
+    let iframe = document.getElementById('yt-lofi-iframe');
+    if (!iframe || forceReload) {
+      this._destroyYouTube();
+      iframe = document.createElement('iframe');
+      iframe.id = 'yt-lofi-iframe';
+      iframe.className = 'yt-lofi-iframe';
+      iframe.title = 'STUDY WITH MIKU — Lofi Study Music';
+      iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+      iframe.setAttribute('allowfullscreen', '');
+      iframe.src = this._buildEmbedSrc(videoId, true);
+      this.ytMountEl.innerHTML = '';
+      this.ytMountEl.appendChild(iframe);
+      this.ytLoadedVideoId = videoId;
+
+      try {
+        const YT = await loadYouTubeIframeApi();
+        if (!document.getElementById('yt-lofi-iframe')) return false;
+        this.ytPlayer = new YT.Player('yt-lofi-iframe', {
+          events: {
+            onReady: (ev) => {
+              this.ytReady = true;
+              this._applyYouTubeVolume();
+              if (this.ytWantPlay) {
+                try {
+                  ev.target.playVideo();
+                } catch {
+                  // user can tap play inside iframe if browser blocks
+                }
+              }
+            },
+            onStateChange: (ev) => {
+              if (ev.data === 1 && !this.playing) {
+                this.playing = true;
+                this._applyYouTubeVolume();
+                this._emit();
+              } else if (ev.data === 2 && this.playing && this.isYouTubeTrack()) {
+                this.playing = false;
+                this.ytWantPlay = false;
+                this._emit();
+              } else if (ev.data === 0 && this.playing && this.isYouTubeTrack()) {
+                // Ensure seamless infinite loop
+                try {
+                  ev.target.seekTo(0);
+                  ev.target.playVideo();
+                } catch {
+                  // ignore
+                }
+              }
+            },
+            onError: () => {
+              this._emitError('เล่น YouTube ไม่ได้ในตอนนี้ (อาจออฟไลน์หรือถูกจำกัด) — ลองสลับไปใช้เพลง Lofi ออฟไลน์แทนได้ครับ');
+            },
+          },
+        });
+      } catch {
+        // Iframe still works directly even if YT API script couldn't load
+      }
+      return true;
+    }
+
+    if (this.ytPlayer && this.ytReady) {
+      try {
+        if (this.ytLoadedVideoId !== videoId) {
+          this.ytPlayer.loadVideoById({ videoId, startSeconds: 0 });
+          this.ytLoadedVideoId = videoId;
+        } else {
+          this.ytPlayer.playVideo();
+        }
+        this._applyYouTubeVolume();
+      } catch {
+        // ignore
+      }
+    }
+    return true;
+  }
+
+  _pauseYouTube() {
+    this.ytWantPlay = false;
+    if (this.ytPlayer && this.ytReady) {
+      try {
+        this.ytPlayer.pauseVideo();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  _destroyYouTube() {
+    this.ytWantPlay = false;
+    this.ytReady = false;
+    if (this.ytPlayer) {
+      try {
+        this.ytPlayer.destroy();
+      } catch {
+        // ignore
+      }
+      this.ytPlayer = null;
+    }
+    if (this.ytMountEl) {
+      this.ytMountEl.innerHTML = '';
+    }
+    this.ytLoadedVideoId = null;
+  }
+
+  _applyYouTubeVolume() {
+    if (!this.ytPlayer || !this.ytReady) return;
+    const effective = this.ducked ? this.volume * 0.22 : this.volume;
+    const pct = Math.max(0, Math.min(100, Math.round(effective * 100)));
+    try {
+      this.ytPlayer.setVolume(pct);
+    } catch {
+      // ignore
+    }
+  }
+
+  // ==========================
+  // WEB AUDIO OFFLINE SYNTH
+  // ==========================
   _ensureGraph() {
     if (this.ctx) return true;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -102,7 +353,6 @@ class LofiPlayer {
     const ctx = new AudioCtx();
     this.ctx = ctx;
 
-    // Master chain: musicBus -> warmLP -> duckGain -> masterGain -> destination
     const musicBus = ctx.createGain();
     musicBus.gain.value = 1.0;
 
@@ -111,7 +361,6 @@ class LofiPlayer {
     warmLP.frequency.value = 1850;
     warmLP.Q.value = 0.7;
 
-    // Cozy warm room echo send
     const delay = ctx.createDelay(1.0);
     delay.delayTime.value = 0.36;
     const delayLP = ctx.createBiquadFilter();
@@ -145,7 +394,6 @@ class LofiPlayer {
     this.duckGain = duckGain;
     this.masterGain = masterGain;
 
-    // Pre-generate 3s soft pink/vinyl noise buffer
     const len = ctx.sampleRate * 3;
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
@@ -160,7 +408,6 @@ class LofiPlayer {
       b5 = -0.7616 * b5 - white * 0.0168980;
       let sample = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.06;
       b6 = white * 0.115926;
-      // Rare gentle vinyl dust pop
       if (Math.random() < 0.00018) sample += (Math.random() * 2 - 1) * 0.18;
       data[i] = Math.max(-1, Math.min(1, sample));
     }
@@ -171,7 +418,8 @@ class LofiPlayer {
   _startAmbience() {
     this._stopAmbience();
     if (!this.ctx || !this.noiseBuffer || !this.duckGain) return;
-    const track = LOFI_TRACKS.find((t) => t.id === this.trackId) || LOFI_TRACKS[0];
+    const track = this.getTrack();
+    if (track.kind !== 'synth') return;
 
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -206,21 +454,57 @@ class LofiPlayer {
     }
   }
 
-  _applyVolume() {
+  _startSynth() {
+    if (!this._ensureGraph()) return false;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    this.stepIndex = 0;
+    this.nextNoteTime = this.ctx.currentTime + 0.08;
+    this._startAmbience();
+    this._applySynthVolume(true);
+
+    clearInterval(this.schedulerId);
+    this.schedulerId = setInterval(() => this._schedule(), 75);
+    return true;
+  }
+
+  _stopSynth() {
+    clearInterval(this.schedulerId);
+    this.schedulerId = null;
+    this._applySynthVolume(false);
+    setTimeout(() => {
+      if (!this.playing || this.isYouTubeTrack()) this._stopAmbience();
+    }, 350);
+  }
+
+  _applySynthVolume(active) {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    const target = this.playing ? Math.max(0.001, this.volume * 0.45) : 0.0001;
+    const target = active ? Math.max(0.001, this.volume * 0.45) : 0.0001;
     this.masterGain.gain.cancelScheduledValues(now);
     this.masterGain.gain.setTargetAtTime(target, now, 0.12);
   }
 
+  // ==========================
+  // UNIFIED CONTROLS
+  // ==========================
+  _applyVolume() {
+    this._applyYouTubeVolume();
+    this._applySynthVolume(this.playing && !this.isYouTubeTrack());
+  }
+
   setDucked(isDucked) {
     this.ducked = Boolean(isDucked);
-    if (!this.ctx || !this.duckGain || !this.playing) return;
-    const now = this.ctx.currentTime;
-    const target = this.ducked ? 0.24 : 1.0;
-    this.duckGain.gain.cancelScheduledValues(now);
-    this.duckGain.gain.setTargetAtTime(target, now, this.ducked ? 0.06 : 0.25);
+    if (!this.playing) return;
+    if (this.isYouTubeTrack()) {
+      this._applyYouTubeVolume();
+    } else if (this.ctx && this.duckGain) {
+      const now = this.ctx.currentTime;
+      const target = this.ducked ? 0.24 : 1.0;
+      this.duckGain.gain.cancelScheduledValues(now);
+      this.duckGain.gain.setTargetAtTime(target, now, this.ducked ? 0.06 : 0.25);
+    }
   }
 
   setVolume(val) {
@@ -231,29 +515,35 @@ class LofiPlayer {
 
   setTrack(trackId) {
     if (!LOFI_TRACKS.some((t) => t.id === trackId)) return;
+    const wasPlaying = this.playing;
     this.trackId = trackId;
     this.stepIndex = 0;
-    if (this.playing) {
-      this._startAmbience();
+
+    if (wasPlaying) {
+      if (this.isYouTubeTrack()) {
+        this._stopSynth();
+        this._startYouTube(false);
+      } else {
+        this._pauseYouTube();
+        this._startSynth();
+      }
     }
     this._emit();
   }
 
   start() {
-    if (!this._ensureGraph()) return false;
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    if (this.playing) return true;
-
     this.playing = true;
-    this.stepIndex = 0;
-    this.nextNoteTime = this.ctx.currentTime + 0.08;
-    this._startAmbience();
-    this._applyVolume();
-
-    clearInterval(this.schedulerId);
-    this.schedulerId = setInterval(() => this._schedule(), 75);
+    if (this.isYouTubeTrack()) {
+      this._stopSynth();
+      this._startYouTube(false);
+    } else {
+      this._pauseYouTube();
+      if (!this._startSynth()) {
+        this.playing = false;
+        this._emit();
+        return false;
+      }
+    }
     this._emit();
     return true;
   }
@@ -261,12 +551,8 @@ class LofiPlayer {
   stop() {
     if (!this.playing) return;
     this.playing = false;
-    clearInterval(this.schedulerId);
-    this.schedulerId = null;
-    this._applyVolume();
-    setTimeout(() => {
-      if (!this.playing) this._stopAmbience();
-    }, 350);
+    this._pauseYouTube();
+    this._stopSynth();
     this._emit();
   }
 
@@ -279,9 +565,9 @@ class LofiPlayer {
   }
 
   _schedule() {
-    if (!this.playing || !this.ctx) return;
-    const track = LOFI_TRACKS.find((t) => t.id === this.trackId) || LOFI_TRACKS[0];
-    const stepDur = 60 / track.bpm / 4; // 16th note duration
+    if (!this.playing || this.isYouTubeTrack() || !this.ctx) return;
+    const track = this.getTrack();
+    const stepDur = 60 / track.bpm / 4;
 
     while (this.nextNoteTime < this.ctx.currentTime + 0.22) {
       this._scheduleStep(this.stepIndex, this.nextNoteTime, stepDur, track);
@@ -292,16 +578,13 @@ class LofiPlayer {
 
   _scheduleStep(step, time, stepDur, track) {
     const prog = PROGRESSIONS[track.id] || PROGRESSIONS.tokyo;
-    const bar = Math.floor(step / 16); // 0..3
-    const beatStep = step % 16; // 0..15
+    const bar = Math.floor(step / 16);
+    const beatStep = step % 16;
     const chord = prog.chords[bar % prog.chords.length];
     const barDur = stepDur * 16;
-
-    // Slight swing on odd 16th notes for authentic lofi groove
     const swing = beatStep % 2 === 1 ? stepDur * 0.14 : 0;
     const t = time + swing;
 
-    // 1. Warm Rhodes chord on beat 1 (and gentle re-voicing on beat 3.5 occasionally)
     if (beatStep === 0) {
       this._playChord(chord.notes, t, barDur * 0.94, 0.085);
       this._playBass(chord.bass, t, barDur * 0.85, 0.2);
@@ -309,20 +592,18 @@ class LofiPlayer {
       this._playChord(chord.notes.slice(1), t, stepDur * 5.5, 0.042);
     }
 
-    // 2. Sparse gentle pentatonic lofi melody notes
     const melodySlots = track.id === 'midnight' ? [4, 8, 12] : [2, 6, 11, 14];
     if (melodySlots.includes(beatStep) && Math.random() < (track.id === 'midnight' ? 0.48 : 0.38)) {
       const note = prog.scale[Math.floor(Math.random() * prog.scale.length)];
       this._playMelody(note, t, stepDur * (track.id === 'midnight' ? 7 : 4.5), 0.055);
     }
 
-    // 3. Soft brushed lofi drums
     if (track.drums) {
       if (beatStep === 0 || beatStep === 10 || (beatStep === 7 && bar % 2 === 1 && Math.random() < 0.45)) {
         this._playKick(t);
       }
       if (beatStep === 4 || beatStep === 12) {
-        this._playSnare(t + 0.01); // laid-back pocket
+        this._playSnare(t + 0.01);
       }
       if (beatStep % 2 === 0) {
         const vel = beatStep % 4 === 0 ? 0.032 : 0.018;
@@ -333,7 +614,7 @@ class LofiPlayer {
 
   _playChord(notes, time, dur, peakGain) {
     notes.forEach((midi, idx) => {
-      const start = time + idx * 0.018; // soft piano roll
+      const start = time + idx * 0.018;
       const freq = midiToHz(midi);
 
       const osc1 = this.ctx.createOscillator();
@@ -341,7 +622,7 @@ class LofiPlayer {
       osc1.type = 'triangle';
       osc2.type = 'sine';
       osc1.frequency.setValueAtTime(freq, start);
-      osc2.frequency.setValueAtTime(freq * 1.0022, start); // warm chorus detune
+      osc2.frequency.setValueAtTime(freq * 1.0022, start);
 
       const gain = this.ctx.createGain();
       gain.gain.setValueAtTime(0.0001, start);

@@ -2426,9 +2426,22 @@ function bindSyncEvents() {
 }
 
 function setupLofiControls() {
+  const ytDock = document.getElementById('yt-lofi-dock');
+  const ytMount = document.getElementById('yt-lofi-mount');
+  const ytMinBtn = document.getElementById('yt-minimize-btn');
+  const ytCloseBtn = document.getElementById('yt-close-btn');
+  const ytChangeBtn = document.getElementById('yt-change-url-btn');
+  const ytTitleEl = ytDock?.querySelector('.yt-lofi-title');
+
+  lofiPlayer.setYouTubeMount(ytMount);
   lofiPlayer.configure({
-    trackId: state.settings.lofiTrack || 'tokyo',
+    trackId: state.settings.lofiTrack || 'yt_miku',
+    customYoutubeId: state.settings.lofiYoutubeId || 'gdssxLx7ofs',
     volume: state.settings.lofiVolume ?? 0.35,
+  });
+
+  lofiPlayer.onError((msg) => {
+    showToast(`⚠️ ${msg}`);
   });
 
   const syncLofiUI = (st) => {
@@ -2453,6 +2466,13 @@ function setupLofiControls() {
     if (mobBar) mobBar.hidden = !st.playing;
     if (mobTrack) mobTrack.value = st.trackId;
     if (mobVol) mobVol.value = String(pct);
+
+    if (ytDock) {
+      ytDock.hidden = !(st.playing && st.isYouTube);
+    }
+    if (ytTitleEl) {
+      ytTitleEl.textContent = st.youtubeId === 'gdssxLx7ofs' ? '🎧 STUDY WITH MIKU' : '🎧 YouTube Lofi';
+    }
   };
 
   lofiPlayer.onChange(syncLofiUI);
@@ -2460,7 +2480,12 @@ function setupLofiControls() {
 
   const handleToggle = () => {
     const started = lofiPlayer.toggle();
-    showToast(started ? '🎵 เปิดเพลง Lofi เบาๆ แล้ว (ลดเสียงอัตโนมัติตอนพูดญี่ปุ่น)' : '⏸ ปิดเพลง Lofi แล้ว');
+    const st = lofiPlayer.getState();
+    showToast(
+      started
+        ? `🎵 กำลังเล่น ${st.track.name} (ลดเสียงอัตโนมัติตอนพูดญี่ปุ่น)`
+        : '⏸ ปิดเพลง Lofi แล้ว'
+    );
   };
 
   document.getElementById('lofi-toggle-side')?.addEventListener('click', handleToggle);
@@ -2468,6 +2493,36 @@ function setupLofiControls() {
   document.getElementById('lofi-stop-mobile')?.addEventListener('click', () => {
     lofiPlayer.stop();
     showToast('⏸ ปิดเพลง Lofi แล้ว');
+  });
+
+  ytCloseBtn?.addEventListener('click', () => {
+    lofiPlayer.stop();
+    showToast('⏸ ปิดเพลง Lofi แล้ว');
+  });
+
+  ytMinBtn?.addEventListener('click', () => {
+    if (!ytDock) return;
+    const min = ytDock.classList.toggle('minimized');
+    ytMinBtn.textContent = min ? '📺' : '—';
+    ytMinBtn.title = min ? 'แสดงจอวิดีโอ' : 'ซ่อนจอวิดีโอ (เพลงยังเล่นต่อ)';
+  });
+
+  ytChangeBtn?.addEventListener('click', () => {
+    const input = prompt(
+      'วางลิงก์ YouTube Lofi ที่ต้องการ (หรือเว้นว่างเพื่อกลับเป็น STUDY WITH MIKU):',
+      `https://www.youtube.com/watch?v=${lofiPlayer.getActiveYouTubeId()}`
+    );
+    if (input === null) return;
+    const target = input.trim() || 'gdssxLx7ofs';
+    const id = lofiPlayer.setCustomYouTubeUrl(target);
+    if (!id) {
+      showToast('❌ ลิงก์ YouTube ไม่ถูกต้อง');
+      return;
+    }
+    state.settings.lofiTrack = 'yt_miku';
+    state.settings.lofiYoutubeId = id;
+    saveLocalState(state);
+    showToast('🎧 เปลี่ยนคลิป YouTube Lofi เรียบร้อยแล้ว!');
   });
 
   const handleTrackChange = (trackId) => {
@@ -2550,7 +2605,8 @@ async function init() {
   state = await syncManager.pullAndMerge(state);
   setAudioEngine(state.settings.audioEngine || 'auto');
   lofiPlayer.configure({
-    trackId: state.settings.lofiTrack || 'tokyo',
+    trackId: state.settings.lofiTrack || 'yt_miku',
+    customYoutubeId: state.settings.lofiYoutubeId || 'gdssxLx7ofs',
     volume: state.settings.lofiVolume ?? 0.35,
   });
   applyTheme();
