@@ -1489,7 +1489,7 @@ function bindFreeWriteEvents() {
   };
 
   const runEval = async (explicitClick = false) => {
-    if (!activeCanvas || freeWrite.advancing) return;
+    if (!activeCanvas || activeCanvas.isDrawing || freeWrite.advancing) return;
     const res = activeCanvas.evaluateDrawing();
     if (!res.ready) {
       if (explicitClick) updateBanner(res.hint, 'warn');
@@ -1544,7 +1544,7 @@ function bindFreeWriteEvents() {
       advanceNext(false);
     } else {
       if (explicitClick) playChime('try');
-      updateBanner(res.hint, explicitClick || res.precision < 56 ? 'warn' : 'idle');
+      updateBanner(res.hint, explicitClick || res.precision < 58 ? 'warn' : 'idle');
     }
   };
 
@@ -1554,9 +1554,12 @@ function bindFreeWriteEvents() {
       guideChar: cur.char,
       showGuide: opacity > 0,
       guideOpacity: opacity > 0 ? opacity : 0.16,
+      onStrokeStart: () => {
+        clearTimeout(freeWriteTimer);
+      },
       onStrokeEnd: () => {
         clearTimeout(freeWriteTimer);
-        freeWriteTimer = setTimeout(() => runEval(false), 350);
+        freeWriteTimer = setTimeout(() => runEval(false), 650);
       },
     });
   }
@@ -1750,7 +1753,7 @@ function bindTodayEvents() {
     };
 
     const runEvaluation = (explicitClick = false) => {
-      if (!activeCanvas || drill.advancing) return;
+      if (!activeCanvas || activeCanvas.isDrawing || drill.advancing) return;
       const res = activeCanvas.evaluateDrawing();
       if (!res.ready) {
         if (explicitClick) updateBanner(res.hint, 'warn');
@@ -1766,7 +1769,7 @@ function bindTodayEvents() {
         writingAdvanceTimer = setTimeout(() => advanceDrill(false), 950);
       } else {
         if (explicitClick) playChime('try');
-        updateBanner(res.hint, explicitClick || res.precision < 56 ? 'warn' : 'idle');
+        updateBanner(res.hint, explicitClick || res.precision < 58 ? 'warn' : 'idle');
       }
     };
 
@@ -1774,9 +1777,12 @@ function bindTodayEvents() {
       guideChar: curItem.char,
       showGuide: true,
       guideOpacity: getGuideOpacityForRound(drill.round),
+      onStrokeStart: () => {
+        clearTimeout(writingAdvanceTimer);
+      },
       onStrokeEnd: () => {
         clearTimeout(writingAdvanceTimer);
-        writingAdvanceTimer = setTimeout(() => runEvaluation(false), 320);
+        writingAdvanceTimer = setTimeout(() => runEvaluation(false), 650);
       },
     });
 
