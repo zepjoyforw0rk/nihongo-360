@@ -13,6 +13,8 @@
   --matcha-soft: rgba(46, 125, 91, 0.12);
   --amber: #C97A1D;
   --amber-soft: rgba(201, 122, 29, 0.12);
+  --miku: #009B95;
+  --miku-soft: rgba(0, 155, 149, 0.11);
   --shadow: 0 4px 18px rgba(30, 36, 48, 0.06);
   --radius: 16px;
   --radius-sm: 10px;
@@ -33,6 +35,8 @@
   --matcha-soft: rgba(78, 186, 137, 0.16);
   --amber: #F0A94E;
   --amber-soft: rgba(240, 169, 78, 0.16);
+  --miku: #39D5CC;
+  --miku-soft: rgba(57, 213, 204, 0.16);
   --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
 }
 
@@ -443,14 +447,28 @@ h3 {
 
 .check-item {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  justify-content: space-between;
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface-soft);
-  cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
+}
+
+.check-item-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.check-jump-btn {
+  align-self: flex-start;
+  font-size: 12px;
+  padding: 5px 10px;
+  background: var(--surface);
 }
 
 .check-item.done {
@@ -1268,6 +1286,189 @@ h3 {
   font-size: 24px;
   font-weight: 700;
   color: var(--accent);
+}
+
+/* Miku / Vocaloid Accent & Song Vocabulary Cards */
+.pill.miku {
+  background: var(--miku-soft);
+  color: var(--miku);
+}
+
+.btn.miku {
+  background: var(--miku);
+  color: #fff;
+}
+
+.btn.miku:hover {
+  opacity: 0.92;
+}
+
+.ghost-btn.miku-tab.active {
+  border-color: var(--miku);
+  background: var(--miku-soft);
+  color: var(--miku);
+}
+
+.vocaloid-section {
+  border-color: rgba(0, 155, 149, 0.35);
+}
+
+.vocaloid-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.vocaloid-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.vocaloid-card {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--miku);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vocaloid-song-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vocaloid-song-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vocaloid-word-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.vocaloid-word {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.vocaloid-meaning {
+  margin-top: 4px;
+  font-size: 14.5px;
+  color: var(--text);
+}
+
+.vocaloid-hook-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3.5px solid var(--miku);
+}
+
+.vocaloid-hook-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--miku);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin-bottom: 2px;
+}
+
+.vocaloid-hook-jp {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.vocaloid-tip {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.vocaloid-reveal-btn,
+.vocab-mask-btn {
+  margin-top: 6px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1.5px dashed var(--miku);
+  background: var(--surface);
+  color: var(--miku);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  transition: background 0.15s;
+}
+
+.vocaloid-reveal-btn:hover,
+.vocab-mask-btn:hover {
+  background: var(--miku-soft);
+}
+
+.srs-vocaloid-meta {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--miku-soft);
+  border: 1px solid rgba(0, 155, 149, 0.25);
+}
+
+/* Bonus 40-min Study Booster */
+.bonus-booster-card {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-soft) 100%);
+}
+
+.booster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.booster-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, transform 0.1s;
+}
+
+.booster-tile:hover {
+  border-color: var(--miku);
+  transform: translateY(-1px);
+}
+
+.booster-ico {
+  font-size: 24px;
+  flex-shrink: 0;
 }
 
 /* Toast */

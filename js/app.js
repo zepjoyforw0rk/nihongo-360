@@ -1,6 +1,7 @@
 import { HIRAGANA, KATAKANA, DAKUTEN_NOTES } from './data/kana.js';
 import { KANJI_LIST } from './data/kanji.js';
 import { TRAVEL_SCENARIOS } from './data/travel.js';
+import { VOCALOID_VOCAB } from './data/vocaloid.js';
 import { PHASES, getDayLesson, getSrsItemsUpToDay } from './data/curriculum.js';
 import { reviewCard, getDueCards, getSrsStats } from './srs.js';
 import {
@@ -40,6 +41,14 @@ let srsFilter = 'all';
 let labTab = 'hiragana';
 let labSelectedChar = HIRAGANA[0];
 let kanjiFilter = 'ทั้งหมด';
+let vocabRecallMode = false;
+let vocabRevealed = new Set();
+let vocaloidRecallMode = false;
+let vocaloidRevealed = new Set();
+let vocaloidMoodFilter = 'ทั้งหมด';
+let vocaloidQuery = '';
+let vocaloidLibRecall = false;
+let vocaloidLibRevealed = new Set();
 let travelQuery = '';
 let travelRoleplay = false;
 let travelRevealed = new Set();
@@ -371,6 +380,56 @@ function toggleTimer() {
   if (btn) btn.textContent = timerRunning ? 'พัก' : 'เริ่มจับเวลา';
 }
 
+// Reusable Vocaloid / Hatsune Miku song vocabulary card
+function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed = false, revealAttr = 'data-voc-reveal' } = {}) {
+  const isMasked = recallMode && !revealed;
+  return `
+    <article class="vocaloid-card">
+      <div class="vocaloid-song-bar">
+        <div class="vocaloid-song-meta">
+          <span class="pill miku">🎵 ${escapeHtml(v.song)}</span>
+          <span class="muted" style="font-size:12px;">${escapeHtml(v.singer)} • ${escapeHtml(v.producer)}</span>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <span class="pill indigo" style="font-size:11px;padding:2px 8px;">${escapeHtml(v.level)}</span>
+          <span class="pill" style="font-size:11px;padding:2px 8px;">${escapeHtml(v.mood)}</span>
+        </div>
+      </div>
+
+      <div class="vocaloid-word-row">
+        <div style="flex:1;min-width:160px;">
+          <div class="vocaloid-word jp">${escapeHtml(v.word)}</div>
+          <div class="muted jp" style="font-size:13px;">${escapeHtml(v.kana)} ${showRomaji ? `• ${escapeHtml(v.romaji)}` : ''}</div>
+          ${
+            isMasked
+              ? `<button class="vocaloid-reveal-btn" ${revealAttr}="${escapeHtml(v.id)}" data-reveal-speak="${escapeHtml(v.word)}">
+                  🧠 ลองนึกคำแปลก่อน — แตะเพื่อเปิดเฉลย + ฟังเสียง
+                </button>`
+              : `<div class="vocaloid-meaning">แปลว่า: <strong>${escapeHtml(v.th)}</strong></div>`
+          }
+        </div>
+        <button class="speak-btn" data-speak="${escapeHtml(v.word)}" title="ฟังเสียงคำศัพท์">🔊 ฟังคำ</button>
+      </div>
+
+      <div class="vocaloid-hook-box">
+        <div style="flex:1;">
+          <div class="vocaloid-hook-label">✨ ท่อนจำจากเพลง</div>
+          <div class="jp vocaloid-hook-jp">「${escapeHtml(v.hookJp)}」</div>
+          <div class="muted jp" style="font-size:12.5px;">${escapeHtml(v.hookKana)} ${showRomaji ? `• ${escapeHtml(v.hookRomaji)}` : ''}</div>
+          ${
+            isMasked
+              ? `<div class="muted" style="font-size:12.5px;margin-top:3px;"><em>(แตะเปิดเฉลยด้านบนเพื่อดูคำแปลท่อนเพลง)</em></div>`
+              : `<div style="font-size:13.5px;margin-top:3px;">${escapeHtml(v.hookTh)}</div>`
+          }
+        </div>
+        <button class="speak-btn" data-speak="${escapeHtml(v.hookJp)}" title="ฟังเสียงท่อนเพลง">🔊 ฟังท่อน</button>
+      </div>
+
+      ${!isMasked && v.tip ? `<div class="vocaloid-tip">💡 ${escapeHtml(v.tip)}</div>` : ''}
+    </article>
+  `;
+}
+
 // ==========================================
 // VIEW 1: TODAY'S DAILY ROUTINE
 // ==========================================
@@ -385,6 +444,10 @@ function renderTodayView() {
   );
   const showRomaji = state.settings.showRomaji !== false;
   const pct = Math.round((state.completedDays.length / 360) * 100);
+  const todayLoggedMins = Number((state.studyLog || {})[getTodayDateKey()] || 0);
+  const maxLearned = Math.max(state.currentDay, ...(state.completedDays || [1]));
+  const srsStats = getSrsStats(getSrsItemsUpToDay(maxLearned), state.srs);
+  const doneBlocks = lesson.blocks.filter((b) => Boolean(checks[b.id])).length;
 
   return `
     <section class="hero-card">
@@ -423,8 +486,8 @@ function renderTodayView() {
         </div>
 
         <div class="day-nav-group">
-          <button class="ghost-btn small ${mode === 'standard' ? 'active' : ''}" data-mode="standard">ปกติ (${lesson.blocks.reduce((s, b) => s + b.standardMin, 0)} นาที)</button>
-          <button class="ghost-btn small ${mode === 'express' ? 'active' : ''}" data-mode="express">วันยุ่ง (${lesson.blocks.reduce((s, b) => s + b.expressMin, 0)} นาที)</button>
+          <button class="ghost-btn small ${mode === 'standard' ? 'active' : ''}" data-mode="standard">ปกติ (~${lesson.blocks.reduce((s, b) => s + b.standardMin, 0)} นาที)</button>
+          <button class="ghost-btn small ${mode === 'express' ? 'active' : ''}" data-mode="express">วันยุ่ง (~${lesson.blocks.reduce((s, b) => s + b.expressMin, 0)} นาที)</button>
         </div>
 
         <div class="timer-box">
@@ -435,10 +498,13 @@ function renderTodayView() {
       </div>
     </section>
 
-    <!-- 4 Daily Study Blocks -->
+    <!-- 5 Realistic Daily Study Blocks -->
     <section class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-        <h2 style="margin:0;">⏱️ แผนฝึกวันนี้ (~${totalMins} นาที)</h2>
+        <div>
+          <h2 style="margin:0;">⏱️ แผนฝึกวันนี้ (~${totalMins} นาที • เสร็จแล้ว ${doneBlocks}/${lesson.blocks.length})</h2>
+          <div class="muted" style="font-size:12.5px;margin-top:2px;">เวลาที่บันทึกจริงวันนี้: <strong>${todayLoggedMins} นาที</strong> (กด "เริ่มจับเวลา" ด้านบนเพื่อเก็บเวลาจริงทุกนาที!)</div>
+        </div>
         <button class="btn small matcha" id="complete-day-btn">
           ${isCompleted ? '✓ บันทึกจบวันแล้ว (ไปวันถัดไป →)' : '✓ ทำครบแล้ว จบวันนี้!'}
         </button>
@@ -448,14 +514,24 @@ function renderTodayView() {
           .map((b) => {
             const done = Boolean(checks[b.id]);
             const mins = mode === 'express' ? b.expressMin : b.standardMin;
+            const extraTag = b.id === 'srs' ? ` • รอทบทวน ${srsStats.dueCount} ใบ` : '';
             return `
-              <label class="check-item ${done ? 'done' : ''}">
-                <input type="checkbox" data-block-check="${b.id}" ${done ? 'checked' : ''} />
-                <div>
-                  <div style="font-weight:600;font-size:14px;">${escapeHtml(b.name)} <span class="muted">(${mins} นาที)</span></div>
-                  <div class="muted" style="font-size:12.5px;">${escapeHtml(b.desc)}</div>
-                </div>
-              </label>
+              <div class="check-item ${done ? 'done' : ''}">
+                <label class="check-item-main">
+                  <input type="checkbox" data-block-check="${b.id}" ${done ? 'checked' : ''} />
+                  <div>
+                    <div style="font-weight:600;font-size:14px;">${escapeHtml(b.name)} <span class="muted">(${mins} นาที${extraTag})</span></div>
+                    <div class="muted" style="font-size:12.5px;">${escapeHtml(b.desc)}</div>
+                  </div>
+                </label>
+                ${
+                  b.actionView
+                    ? `<button class="ghost-btn small check-jump-btn" data-view-jump="${b.actionView}">${escapeHtml(b.actionLabel)}</button>`
+                    : b.actionAnchor
+                      ? `<button class="ghost-btn small check-jump-btn" data-scroll-anchor="${b.actionAnchor}">${escapeHtml(b.actionLabel)}</button>`
+                      : ''
+                }
+              </div>
             `;
           })
           .join('')}
@@ -658,7 +734,7 @@ function renderTodayView() {
     ${
       lesson.kanjiItems.length > 0
         ? `
-      <section class="card">
+      <section class="card" id="today-kanji-section">
         <h2>🀄 คันจิประจำวัน (${lesson.kanjiItems.length} ตัว)</h2>
         <div class="kanji-grid">
           ${lesson.kanjiItems
@@ -667,11 +743,12 @@ function renderTodayView() {
             <div class="kanji-card">
               <div class="kanji-head">
                 <div class="kanji-char jp">${escapeHtml(k.char)}</div>
-                <div>
+                <div style="flex:1;">
                   <div style="font-weight:700;font-size:16px;">${escapeHtml(k.th)}</div>
                   <div class="muted" style="font-size:12px;">${escapeHtml(k.level)} • ${escapeHtml(k.tag)}</div>
                   <div class="muted jp" style="font-size:12px;">On: ${escapeHtml(k.on)} | Kun: ${escapeHtml(k.kun)}</div>
                 </div>
+                <button class="ghost-btn small" style="padding:4px 8px;font-size:11.5px;" data-kanji-write="${escapeHtml(k.char)}" title="ฝึกคัดคันจิตัวนี้">✍️ คัด</button>
               </div>
               <div style="font-size:13px;display:flex;flex-direction:column;gap:4px;">
                 ${k.words
@@ -698,23 +775,85 @@ function renderTodayView() {
     ${
       lesson.vocabItems.length > 0
         ? `
-      <section class="card">
-        <h2>📝 คำศัพท์ประจำวัน (${lesson.vocabItems.length} คำ)</h2>
+      <section class="card" id="today-vocab-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <h2 style="margin:0;">📝 คำศัพท์ประจำวัน (${lesson.vocabItems.length} คำ)</h2>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="ghost-btn small ${vocabRecallMode ? 'active' : ''}" id="toggle-vocab-recall">
+              ${vocabRecallMode ? '🧠 โหมดปิดคำแปล: เปิดอยู่' : '🧠 ปิดคำแปลทดสอบจำ'}
+            </button>
+            ${vocabRecallMode ? '<button class="ghost-btn small" id="reset-vocab-recall">🔄 ซ่อนใหม่</button>' : ''}
+          </div>
+        </div>
         <div class="vocab-list">
           ${lesson.vocabItems
-            .map(
-              (v) => `
+            .map((v) => {
+              const rKey = `${lesson.day}_${v.id}`;
+              const isMasked = vocabRecallMode && !vocabRevealed.has(rKey);
+              return `
             <div class="vocab-item">
-              <div>
+              <div style="flex:1;">
                 <div class="jp" style="font-weight:700;font-size:16.5px;">${escapeHtml(v.jp)}</div>
                 <div class="muted jp" style="font-size:12.5px;">${escapeHtml(v.kana)} ${showRomaji ? `(${escapeHtml(v.romaji)})` : ''}</div>
-                <div style="font-size:13.5px;margin-top:2px;">${escapeHtml(v.th)}</div>
+                ${
+                  isMasked
+                    ? `<button class="vocab-mask-btn" data-vocab-reveal="${escapeHtml(rKey)}" data-reveal-speak="${escapeHtml(v.jp)}">👁️ แตะเพื่อเปิดคำแปล + ฟังเสียง</button>`
+                    : `<div style="font-size:13.5px;margin-top:2px;">${escapeHtml(v.th)}</div>`
+                }
               </div>
               <button class="speak-btn" data-speak="${escapeHtml(v.jp)}">🔊</button>
             </div>
-          `
+          `;
+            })
+            .join('')}
+        </div>
+      </section>
+    `
+        : ''
+    }
+
+    <!-- Daily Vocaloid / Hatsune Miku Song Vocabulary & Memorable Phrases -->
+    ${
+      lesson.vocaloidItems && lesson.vocaloidItems.length > 0
+        ? `
+      <section class="card vocaloid-section" id="vocaloid-section">
+        <div class="vocaloid-header">
+          <div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px;">
+              <span class="pill miku">🎤 Vocaloid / Hatsune Miku Daily</span>
+              <span class="pill" style="font-size:11.5px;">${lesson.vocaloidItems.length} คำ + ท่อนจำจากเพลงจริง</span>
+              ${checks.vocaloid ? '<span class="pill matcha">✓ ฝึกวันนี้แล้ว</span>' : ''}
+            </div>
+            <h2 style="margin:0;">🎵 ศัพท์ &amp; ท่อนจำจากเพลง Vocaloid ประจำวัน</h2>
+            <div class="muted" style="font-size:13px;margin-top:2px;">จำคำศัพท์ญี่ปุ่นผ่านท่อนเพลงที่ชอบ พร้อมชื่อเพลง คำแปลไทย และวิธีเอาไปใช้จริง!</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button class="btn small miku" id="play-vocaloid-hooks-btn">▶ ฟังท่อนจำทั้งหมด</button>
+            <button class="ghost-btn small ${vocaloidRecallMode ? 'active' : ''}" id="toggle-vocaloid-recall">
+              ${vocaloidRecallMode ? '🧠 ทายความหมาย: เปิด' : '🧠 ปิดคำแปลทายความหมาย'}
+            </button>
+            <button class="ghost-btn small" id="open-vocaloid-library-btn">📚 คลังเพลง (${VOCALOID_VOCAB.length} คำ)</button>
+          </div>
+        </div>
+
+        <div class="vocaloid-grid">
+          ${lesson.vocaloidItems
+            .map((v) =>
+              renderVocaloidCard(v, {
+                showRomaji,
+                recallMode: vocaloidRecallMode,
+                revealed: vocaloidRevealed.has(`${lesson.day}_${v.id}`),
+                revealAttr: 'data-voc-reveal',
+              })
             )
             .join('')}
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px;padding-top:12px;border-top:1px dashed var(--border);">
+          <span class="muted" style="font-size:12.5px;">💡 ศัพท์เพลง Miku วันนี้ถูกเพิ่มเข้ากองแฟลชการ์ด SRS (หมวด 🎤 Vocaloid) ให้อัตโนมัติแล้ว!</span>
+          <button class="btn small ${checks.vocaloid ? 'matcha' : 'miku'}" id="mark-vocaloid-done-btn">
+            ${checks.vocaloid ? '✓ ท่องจำศัพท์เพลงวันนี้แล้ว!' : '✓ ท่องจำศัพท์เพลง Miku วันนี้ครบแล้ว!'}
+          </button>
         </div>
       </section>
     `
@@ -723,7 +862,7 @@ function renderTodayView() {
 
     <!-- Listening & Shadowing Studio -->
     <section class="card" id="shadowing-section">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
         <h2 style="margin:0;">🎧 สตูดิโอฝึกฟัง &amp; พูดตาม (Shadowing)</h2>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <select id="speech-rate-select" class="select" style="width:auto;padding:6px 10px;">
@@ -737,16 +876,21 @@ function renderTodayView() {
             <option value="online" ${state.settings.audioEngine === 'online' ? 'selected' : ''}>เสียง: ออนไลน์ (แนะนำบนคอม)</option>
             <option value="native" ${state.settings.audioEngine === 'native' ? 'selected' : ''}>เสียง: ในเครื่อง</option>
           </select>
-          <button class="btn small indigo" id="play-shadowing-btn">▶ เล่นอัตโนมัติ + เว้นช่วงพูดตาม</button>
           <button class="ghost-btn small" id="stop-audio-btn">⏹ หยุด</button>
         </div>
       </div>
-      <p class="muted" style="margin-top:0;">วิธีฝึก: กดปุ่มเล่น ระบบจะอ่านทีละประโยคแล้วเว้นจังหวะให้คุณพูดออกเสียงตาม (ถ้าเปิดบนคอมแล้วไม่มีเสียง ระบบจะใช้เสียงญี่ปุ่นออนไลน์ให้ทันทีครับ)</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <button class="btn small indigo" id="play-shadow-slow-btn">🐢 รอบที่ 1: พูดตามช้าๆ (0.75x)</button>
+        <button class="btn small matcha" id="play-shadow-normal-btn">⚡ รอบที่ 2: สปีดจริง (1.0x)</button>
+        <button class="ghost-btn small" id="play-shadowing-btn">▶ เล่นตามสปีดที่เลือก</button>
+      </div>
+      <p class="muted" style="margin-top:0;">วิธีฝึกให้ได้ผลจริง (~5 นาที): ฝึกพูดตามรอบช้า (0.75x) 1 รอบให้ชัดทุกพยางค์ แล้วต่อด้วยรอบปกติ (1.0x) อีก 1 รอบ — รวมท่อนจำจากเพลง Miku วันนี้ให้ด้วยครับ!</p>
       ${lesson.shadowingSentences
         .map(
           (s, idx) => `
         <div class="sentence-row" id="shadow-row-${idx}">
           <div>
+            ${s.songBadge ? `<span class="pill miku" style="font-size:11px;padding:2px 8px;margin-bottom:4px;">${escapeHtml(s.songBadge)}</span>` : ''}
             <div class="jp" style="font-size:16.5px;font-weight:700;">${escapeHtml(s.jp)}</div>
             ${showRomaji && s.romaji ? `<div class="muted" style="font-size:12.5px;">${escapeHtml(s.romaji)}</div>` : ''}
             <div style="font-size:13.5px;">${escapeHtml(s.th)}</div>
@@ -761,18 +905,26 @@ function renderTodayView() {
     <!-- Daily Mini Quiz -->
     <section class="card" id="daily-quiz-section">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-        <h2 style="margin:0;">🎯 แบบทดสอบสั้นประจำวัน (5 ข้อ)</h2>
-        ${
-          state.quizScores[lesson.day]
-            ? `<span class="pill matcha">คะแนนสูงสุด: ${state.quizScores[lesson.day].best}/${state.quizScores[lesson.day].total}</span>`
-            : ''
-        }
+        <h2 style="margin:0;">🎯 แบบทดสอบประจำวัน (${lesson.quiz.length} ข้อ • รวมศัพท์เพลง Miku)</h2>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          ${
+            state.quizScores[lesson.day]
+              ? `<span class="pill matcha">คะแนนสูงสุด: ${state.quizScores[lesson.day].best}/${state.quizScores[lesson.day].total}</span>`
+              : ''
+          }
+          ${
+            lesson.quiz.some((_, i) => quizAnswers[`${lesson.day}_${i}`] !== undefined)
+              ? `<button class="ghost-btn small" id="retry-quiz-btn">🔄 ทำควิซใหม่</button>`
+              : ''
+          }
+        </div>
       </div>
       ${lesson.quiz
         .map((q, qIdx) => {
           const picked = quizAnswers[`${lesson.day}_${qIdx}`];
           return `
             <div class="quiz-q">
+              ${q.badge ? `<div style="margin-bottom:6px;"><span class="pill miku" style="font-size:11px;padding:2px 8px;">${escapeHtml(q.badge)}</span></div>` : ''}
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <strong class="jp">${qIdx + 1}. ${escapeHtml(q.prompt)}</strong>
                 ${q.speak ? `<button class="speak-btn" data-speak="${escapeHtml(q.speak)}">🔊</button>` : ''}
@@ -800,6 +952,38 @@ function renderTodayView() {
           `;
         })
         .join('')}
+    </section>
+
+    <!-- Optional Bonus Study Extender -->
+    <section class="card bonus-booster-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <h2 style="margin:0;">⚡ ยังฟิตอยู่? ต่อเวลาฝึกเพิ่มให้ครบ 35–40 นาทีเลย!</h2>
+        <span class="pill indigo">กิจกรรมเสริมหลังจบบทเรียนหลัก</span>
+      </div>
+      <div class="muted" style="font-size:13px;margin-bottom:12px;">เปิดเพลง <strong>STUDY WITH MIKU</strong> Lofi คลอเบาๆ แล้วเลือกโหมดเสริมที่อยากเล่นต่อได้เลยครับ</div>
+      <div class="booster-grid">
+        <button class="booster-tile" data-view-jump="freewrite">
+          <div class="booster-ico">🎮</div>
+          <div>
+            <div style="font-weight:700;">ฝึกเขียนเล่นๆ 10 ตัว (+5 นาที)</div>
+            <div class="muted" style="font-size:12px;">เขียนเพลินๆ พร้อมเสียงอ่าน + โหมดฟังแล้วเขียน</div>
+          </div>
+        </button>
+        <button class="booster-tile" id="booster-vocaloid-lib">
+          <div class="booster-ico">🎤</div>
+          <div>
+            <div style="font-weight:700;">ท่องคลังศัพท์เพลง Miku (+5 นาที)</div>
+            <div class="muted" style="font-size:12px;">สำรวจศัพท์ &amp; ท่อนจำจากเพลง Vocaloid ทั้ง ${VOCALOID_VOCAB.length} คำ</div>
+          </div>
+        </button>
+        <button class="booster-tile" data-view-jump="travel">
+          <div class="booster-ico">🎭</div>
+          <div>
+            <div style="font-weight:700;">ซ้อมตอบโต้เที่ยวญี่ปุ่น (+5 นาที)</div>
+            <div class="muted" style="font-size:12px;">เปิดโหมดซ่อนคำตอบ ฝึกพูดโต้ตอบเหมือนอยู่ญี่ปุ่นจริง</div>
+          </div>
+        </button>
+      </div>
     </section>
   `;
 }
@@ -874,7 +1058,7 @@ function renderRoadmapView() {
     <section class="hero-card">
       <span class="pill">แผนการเรียน 12 เดือน (360 วัน)</span>
       <h1>เส้นทางจาก 0 สู่เที่ยวญี่ปุ่นคล่อง + พื้นฐาน JLPT N5–N4</h1>
-      <div class="muted">เรียนวันละ 35–45 นาที (หรือวันยุ่ง 20 นาที) กดเลือกวันไหนก็ได้เพื่อเข้าไปดูหรือฝึกบทเรียนของวันนั้นทันที</div>
+      <div class="muted">เรียนวันละ ~28 นาที (หรือวันยุ่ง ~16 นาที) พร้อมศัพท์เพลง Vocaloid / Miku ทุกวัน และโหมดเสริมต่อเวลาได้ถึง 40 นาทีตามใจ กดเลือกวันไหนก็ได้เพื่อเริ่มฝึกทันที</div>
       <div class="filter-bar" style="margin-top:14px;margin-bottom:0;">
         <button class="ghost-btn small ${roadmapPhaseFilter === 0 ? 'active' : ''}" data-phase-filter="0">ทั้ง 6 เฟส</button>
         ${PHASES.map(
@@ -949,7 +1133,7 @@ function renderSrsView() {
     <section class="hero-card">
       <span class="pill">Spaced Repetition (SM-2)</span>
       <h1>🃏 ทบทวนความจำอัจฉริยะ (SRS Flashcards)</h1>
-      <div class="muted">การ์ดทั้งหมดปลดล็อกตามบทเรียนที่คุณเรียนมาถึง Day ${maxLearned} — ระบบจะจัดรอบทบทวนให้ซิงก์กันทั้งคอมและมือถือ</div>
+      <div class="muted">การ์ดทั้งหมดปลดล็อกตามบทเรียนที่คุณเรียนมาถึง Day ${maxLearned} (รวมศัพท์เพลง Vocaloid / Miku ด้วย!) — ระบบจะจัดรอบทบทวนให้ซิงก์กันทั้งคอมและมือถือ</div>
     </section>
 
     <div class="stats-row">
@@ -961,7 +1145,7 @@ function renderSrsView() {
 
     <section class="card">
       <div class="filter-bar">
-        ${['all', 'อักษร', 'คำศัพท์', 'คันจิ', 'เที่ยวญี่ปุ่น']
+        ${['all', 'อักษร', 'คำศัพท์', '🎤 Vocaloid', 'คันจิ', 'เที่ยวญี่ปุ่น']
           .map(
             (cat) => `<button class="ghost-btn small ${srsFilter === cat ? 'active' : ''}" data-srs-filter="${cat}">${cat === 'all' ? 'ทั้งหมด' : cat}</button>`
           )
@@ -973,7 +1157,7 @@ function renderSrsView() {
           ? `
         <div class="muted" style="text-align:center;">เหลือในรอบนี้ ${srsQueue.length} ใบ • แตะที่การ์ดเพื่อดูเฉลย</div>
         <div class="flashcard" id="srs-card-box">
-          <span class="pill indigo" style="margin-bottom:14px;">${escapeHtml(card.type)}</span>
+          <span class="pill ${card.type === '🎤 Vocaloid' ? 'miku' : 'indigo'}" style="margin-bottom:14px;">${escapeHtml(card.type)}</span>
           <div class="flashcard-front jp">${escapeHtml(card.front)}</div>
           <button class="speak-btn" style="margin-top:14px;" data-speak="${escapeHtml(card.speak)}" id="srs-speak-btn">🔊 ฟังเสียง</button>
 
@@ -983,6 +1167,24 @@ function renderSrsView() {
             <div class="flashcard-back">
               <div class="jp" style="font-size:20px;font-weight:700;color:var(--indigo);">${escapeHtml(card.reading)} ${showRomaji ? `(${escapeHtml(card.romaji)})` : ''}</div>
               <div style="font-size:17px;margin-top:6px;font-weight:600;">${escapeHtml(card.back)}</div>
+              ${
+                card.song
+                  ? `
+                <div class="srs-vocaloid-meta">
+                  <div style="font-size:12.5px;font-weight:700;color:var(--miku);">🎵 จากเพลง: ${escapeHtml(card.song)} (${escapeHtml(card.singer || '')})</div>
+                  ${
+                    card.hookJp
+                      ? `<div style="margin-top:4px;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;">
+                          <span class="jp" style="font-size:14px;font-weight:600;">「${escapeHtml(card.hookJp)}」</span>
+                          <button class="speak-btn" style="padding:2px 8px;font-size:11.5px;" data-speak="${escapeHtml(card.hookJp)}">🔊 ฟังท่อน</button>
+                        </div>
+                        <div class="muted" style="font-size:12.5px;margin-top:2px;">${escapeHtml(card.hookTh || '')}</div>`
+                      : ''
+                  }
+                </div>
+              `
+                  : ''
+              }
             </div>
           `
               : `<div class="muted" style="margin-top:18px;">แตะเพื่อพลิกดูคำแปลและคำอ่าน</div>`
@@ -1016,7 +1218,7 @@ function renderSrsView() {
 }
 
 // ==========================================
-// VIEW 4: KANA & KANJI LAB
+// VIEW 4: KANA, KANJI & VOCALOID LAB
 // ==========================================
 function renderLabView() {
   const showRomaji = state.settings.showRomaji !== false;
@@ -1028,15 +1230,25 @@ function renderLabView() {
     return k.tag === kanjiFilter;
   });
 
+  const vocaloidMoods = ['ทั้งหมด', 'คลาสสิก', 'สดใส', 'ร็อก/มันส์', 'ซึ้ง/กินใจ', 'ฮิตยุคใหม่'];
+  const vq = vocaloidQuery.trim().toLowerCase();
+  const filteredVocaloid = VOCALOID_VOCAB.filter((v) => {
+    if (vocaloidMoodFilter !== 'ทั้งหมด' && v.mood !== vocaloidMoodFilter) return false;
+    if (!vq) return true;
+    const blob = `${v.word} ${v.kana} ${v.romaji} ${v.th} ${v.song} ${v.singer} ${v.producer} ${v.hookJp} ${v.hookTh}`.toLowerCase();
+    return blob.includes(vq);
+  });
+
   return `
     <section class="hero-card">
-      <span class="pill">ห้องปฏิบัติการตัวอักษร</span>
-      <h1>✍️ ตารางฮิรางานะ คาตาคานะ กระดานคัด &amp; คันจิ 100 ตัว</h1>
+      <span class="pill">ห้องปฏิบัติการภาษาญี่ปุ่น</span>
+      <h1>✍️ ตารางฮิรางานะ คาตาคานะ กระดานคัด คันจิ &amp; คลังเพลง Vocaloid</h1>
       <div class="filter-bar" style="margin-top:12px;margin-bottom:0;">
         <button class="ghost-btn small ${labTab === 'hiragana' ? 'active' : ''}" data-lab-tab="hiragana">ฮิรางานะ (46)</button>
         <button class="ghost-btn small ${labTab === 'katakana' ? 'active' : ''}" data-lab-tab="katakana">คาตาคานะ (46)</button>
         <button class="ghost-btn small ${labTab === 'canvas' ? 'active' : ''}" data-lab-tab="canvas">กระดานฝึกเขียน</button>
         <button class="ghost-btn small ${labTab === 'kanji' ? 'active' : ''}" data-lab-tab="kanji">คันจิ 100 ตัว (N5/N4)</button>
+        <button class="ghost-btn small ${labTab === 'vocaloid' ? 'active miku-tab' : ''}" data-lab-tab="vocaloid">🎤 ศัพท์เพลง Vocaloid (${VOCALOID_VOCAB.length})</button>
         <button class="btn small matcha" data-view-jump="freewrite">🎮 ฝึกเขียนเล่นๆ (วนต่อเนื่อง)</button>
       </div>
     </section>
@@ -1146,6 +1358,56 @@ function renderLabView() {
           `
             )
             .join('')}
+        </div>
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      labTab === 'vocaloid'
+        ? `
+      <section class="card vocaloid-section">
+        <div class="vocaloid-header" style="margin-bottom:12px;">
+          <div>
+            <span class="pill miku">🎤 คลังศัพท์เพลง Vocaloid / Hatsune Miku</span>
+            <h2 style="margin:6px 0 2px;">รวม ${VOCALOID_VOCAB.length} คำศัพท์ + ท่อนจำจากเพลงดัง</h2>
+            <div class="muted" style="font-size:13px;">ค้นหาตามชื่อเพลง โปรดิวเซอร์ คำญี่ปุ่น หรือความหมายไทย แล้วกดฟังเสียงหรือเปิดโหมดทายความหมายได้เลย!</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="ghost-btn small ${vocaloidLibRecall ? 'active' : ''}" id="toggle-voclib-recall">
+              ${vocaloidLibRecall ? '🧠 ปิดคำแปล: เปิดอยู่' : '🧠 ปิดคำแปลทดสอบจำ'}
+            </button>
+            ${vocaloidLibRecall ? '<button class="ghost-btn small" id="reset-voclib-recall">🔄 ซ่อนใหม่ทั้งหมด</button>' : ''}
+          </div>
+        </div>
+
+        <input id="vocaloid-search-input" class="input" style="margin-bottom:10px;" placeholder="ค้นหาเพลง โปรดิวเซอร์ หรือคำแปล เช่น Senbonzakura, DECO*27, wowaka, เผ็ด, ซากุระ, รถไฟ..." value="${escapeHtml(vocaloidQuery)}" />
+
+        <div class="filter-bar">
+          ${vocaloidMoods
+            .map(
+              (m) => `<button class="ghost-btn small ${vocaloidMoodFilter === m ? 'active' : ''}" data-voc-mood="${m}">${m}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="muted" style="margin-bottom:12px;">แสดง ${filteredVocaloid.length} จาก ${VOCALOID_VOCAB.length} คำ</div>
+
+        <div class="vocaloid-grid">
+          ${
+            filteredVocaloid.length > 0
+              ? filteredVocaloid
+                  .map((v) =>
+                    renderVocaloidCard(v, {
+                      showRomaji,
+                      recallMode: vocaloidLibRecall,
+                      revealed: vocaloidLibRevealed.has(v.id),
+                      revealAttr: 'data-voclib-reveal',
+                    })
+                  )
+                  .join('')
+              : '<div class="muted" style="padding:20px;text-align:center;">ไม่พบคำศัพท์เพลงที่ตรงกับคำค้นหา ลองพิมพ์คำอื่นดูนะครับ</div>'
+          }
         </div>
       </section>
     `
@@ -1359,8 +1621,8 @@ function renderSyncView() {
         <div>
           <label class="muted" style="font-size:13px;">โหมดเวลาเรียนเริ่มต้นต่อวัน</label>
           <select id="setting-daily-mode" class="select">
-            <option value="standard" ${state.settings.dailyMode === 'standard' ? 'selected' : ''}>โหมดปกติ (35–45 นาที/วัน) — แนะนำ</option>
-            <option value="express" ${state.settings.dailyMode === 'express' ? 'selected' : ''}>โหมดวันยุ่ง (20 นาที/วัน)</option>
+            <option value="standard" ${state.settings.dailyMode === 'standard' ? 'selected' : ''}>โหมดปกติ (~28 นาที/วัน รวมศัพท์เพลง Miku) — แนะนำ</option>
+            <option value="express" ${state.settings.dailyMode === 'express' ? 'selected' : ''}>โหมดวันยุ่ง (~16 นาที/วัน)</option>
           </select>
         </div>
         <div>
@@ -1601,6 +1863,7 @@ function bindViewEvents() {
   // In-view shortcut links to another top-level view
   document.querySelectorAll('[data-view-jump]').forEach((el) => {
     el.addEventListener('click', () => {
+      if (el.dataset.viewJump === 'srs') refreshSrsQueue();
       setView(el.dataset.viewJump);
     });
   });
@@ -1886,29 +2149,117 @@ function bindTodayEvents() {
     if (b) b.textContent = 'เริ่มจับเวลา';
   });
 
-  // Checkboxes
+  // Checkboxes & Quick-Jump Anchors
   document.querySelectorAll('[data-block-check]').forEach((cb) => {
     cb.addEventListener('change', () => {
       const id = cb.dataset.blockCheck;
       state.dailyChecks[lesson.day] = state.dailyChecks[lesson.day] || {};
       state.dailyChecks[lesson.day][id] = cb.checked;
-      if (cb.checked) logStudyMinutes(5);
+      const blk = lesson.blocks.find((b) => b.id === id);
+      const mins = blk ? (state.settings.dailyMode === 'express' ? blk.expressMin : blk.standardMin) : 3;
+      if (cb.checked) logStudyMinutes(Math.min(5, mins));
       persistAndSync();
       render();
     });
   });
 
-  // Complete Day button
+  document.querySelectorAll('[data-scroll-anchor]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const target = document.getElementById(btn.dataset.scrollAnchor);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  // Complete Day button (logs realistic remaining minutes without double-counting timer)
   document.getElementById('complete-day-btn')?.addEventListener('click', () => {
     const already = state.completedDays.includes(lesson.day);
     if (!already) {
+      const mode = state.settings.dailyMode || 'standard';
+      const targetMins = lesson.blocks.reduce((s, b) => s + (mode === 'express' ? b.expressMin : b.standardMin), 0);
+      const alreadyToday = Number((state.studyLog || {})[getTodayDateKey()] || 0);
+      const delta = alreadyToday < targetMins ? Math.max(5, targetMins - alreadyToday) : 2;
       state.completedDays = Array.from(new Set([...state.completedDays, lesson.day])).sort((a, b) => a - b);
-      state.dailyChecks[lesson.day] = { srs: true, core: true, shadowing: true, quiz: true };
-      logStudyMinutes(state.settings.dailyMode === 'express' ? 20 : 35);
+      state.dailyChecks[lesson.day] = { srs: true, core: true, vocaloid: true, shadowing: true, quiz: true };
+      logStudyMinutes(delta);
+      playChime('complete');
       showToast(`🎉 ยอดเยี่ยม! เรียนจบ Day ${lesson.day} แล้ว!`);
     } else if (state.currentDay < 360) {
       state.currentDay += 1;
       showToast(`ลุยต่อ Day ${state.currentDay}!`);
+    }
+    persistAndSync();
+    render();
+  });
+
+  // Jump from Today's Kanji card straight to Writing Canvas in Lab
+  document.querySelectorAll('[data-kanji-write]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ch = btn.dataset.kanjiWrite;
+      const found = KANJI_LIST.find((k) => k.char === ch);
+      labSelectedChar = found
+        ? { char: found.char, th: found.th, mnemonic: found.words[0] || '' }
+        : { char: ch, th: 'คันจิ', mnemonic: '' };
+      labTab = 'canvas';
+      setView('lab');
+    });
+  });
+
+  // Active Vocab Recall controls
+  document.getElementById('toggle-vocab-recall')?.addEventListener('click', () => {
+    vocabRecallMode = !vocabRecallMode;
+    vocabRevealed = new Set();
+    render();
+    showToast(vocabRecallMode ? '🧠 เปิดโหมดปิดคำแปลคำศัพท์แล้ว ลองนึกคำแปลก่อนแตะเปิดนะ!' : 'แสดงคำแปลคำศัพท์ทั้งหมดแล้ว');
+  });
+  document.getElementById('reset-vocab-recall')?.addEventListener('click', () => {
+    vocabRevealed = new Set();
+    render();
+  });
+  document.querySelectorAll('[data-vocab-reveal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      vocabRevealed.add(btn.dataset.vocabReveal);
+      if (btn.dataset.revealSpeak) speakJapanese(btn.dataset.revealSpeak, state.settings.speechRate || 0.85);
+      render();
+    });
+  });
+
+  // Daily Vocaloid / Hatsune Miku controls
+  document.getElementById('play-vocaloid-hooks-btn')?.addEventListener('click', () => {
+    const seq = (lesson.vocaloidItems || []).map((v) => ({ jp: v.hookJp }));
+    if (seq.length) {
+      playShadowingSequence(seq, state.settings.speechRate || 0.85);
+      showToast('🎵 กำลังอ่านท่อนจำจากเพลง Vocaloid วันนี้ทีละท่อน...');
+    }
+  });
+  document.getElementById('toggle-vocaloid-recall')?.addEventListener('click', () => {
+    vocaloidRecallMode = !vocaloidRecallMode;
+    vocaloidRevealed = new Set();
+    render();
+    showToast(vocaloidRecallMode ? '🎤 ปิดคำแปลศัพท์เพลง Miku แล้ว — ลองทายดูนะ!' : 'แสดงคำแปลศัพท์เพลง Miku ทั้งหมดแล้ว');
+  });
+  document.querySelectorAll('[data-voc-reveal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      vocaloidRevealed.add(`${lesson.day}_${btn.dataset.vocReveal}`);
+      if (btn.dataset.revealSpeak) speakJapanese(btn.dataset.revealSpeak, state.settings.speechRate || 0.85);
+      render();
+    });
+  });
+  const openVocaloidLibrary = () => {
+    labTab = 'vocaloid';
+    setView('lab');
+  };
+  document.getElementById('open-vocaloid-library-btn')?.addEventListener('click', openVocaloidLibrary);
+  document.getElementById('booster-vocaloid-lib')?.addEventListener('click', openVocaloidLibrary);
+  document.getElementById('mark-vocaloid-done-btn')?.addEventListener('click', () => {
+    const alreadyDone = Boolean(state.dailyChecks[lesson.day]?.vocaloid);
+    state.dailyChecks[lesson.day] = { ...(state.dailyChecks[lesson.day] || {}), vocaloid: true };
+    if (!alreadyDone) {
+      logStudyMinutes(4);
+      playChime('pass');
+      showToast('🎤 บันทึกการท่องจำศัพท์เพลง Miku วันนี้แล้ว! (+4 นาที)');
+    } else {
+      showToast('✓ บันทึกศัพท์เพลง Miku วันนี้ไว้แล้วครับ');
     }
     persistAndSync();
     render();
@@ -2066,11 +2417,29 @@ function bindTodayEvents() {
     showToast('เปลี่ยนแหล่งเสียงอ่านเรียบร้อยแล้ว');
   });
 
-  document.getElementById('play-shadowing-btn')?.addEventListener('click', () => {
-    playShadowingSequence(lesson.shadowingSentences, state.settings.speechRate || 0.85, (idx) => {
+  const runShadowing = async (rate, label) => {
+    showToast(`🎧 ${label} — ฟังแล้วพูดออกเสียงตามเลยครับ`);
+    await playShadowingSequence(lesson.shadowingSentences, rate, (idx) => {
       document.querySelectorAll('[id^="shadow-row-"]').forEach((r) => r.classList.remove('speaking'));
       if (idx >= 0) document.getElementById(`shadow-row-${idx}`)?.classList.add('speaking');
     });
+    if (currentView === 'today' && state.currentDay === lesson.day) {
+      state.dailyChecks[lesson.day] = { ...(state.dailyChecks[lesson.day] || {}), shadowing: true };
+      logStudyMinutes(3);
+      persistAndSync();
+    }
+  };
+
+  document.getElementById('play-shadow-slow-btn')?.addEventListener('click', () => {
+    runShadowing(0.75, 'รอบที่ 1: ช้า (0.75x)');
+  });
+
+  document.getElementById('play-shadow-normal-btn')?.addEventListener('click', () => {
+    runShadowing(1.0, 'รอบที่ 2: สปีดปกติ (1.0x)');
+  });
+
+  document.getElementById('play-shadowing-btn')?.addEventListener('click', () => {
+    runShadowing(state.settings.speechRate || 0.85, `สปีด ${state.settings.speechRate || 0.85}x`);
   });
 
   document.getElementById('play-today-dialogue')?.addEventListener('click', () => {
@@ -2082,13 +2451,21 @@ function bindTodayEvents() {
   document.getElementById('stop-audio-btn')?.addEventListener('click', stopSpeaking);
 
   // Quiz
+  document.getElementById('retry-quiz-btn')?.addEventListener('click', () => {
+    lesson.quiz.forEach((_, i) => {
+      delete quizAnswers[`${lesson.day}_${i}`];
+    });
+    render();
+    showToast('🔄 รีเซ็ตแบบทดสอบแล้ว ลองทำใหม่อีกรอบได้เลย!');
+  });
+
   document.querySelectorAll('[data-quiz-q]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const qIdx = Number(btn.dataset.quizQ);
       const opt = btn.dataset.quizOpt;
       quizAnswers[`${lesson.day}_${qIdx}`] = opt;
 
-      // Check if all 5 questions answered
+      // Check if all questions answered
       const answeredCount = lesson.quiz.filter((_, i) => quizAnswers[`${lesson.day}_${i}`] !== undefined).length;
       if (answeredCount === lesson.quiz.length) {
         const score = lesson.quiz.filter((q, i) => quizAnswers[`${lesson.day}_${i}`] === q.answer).length;
@@ -2096,6 +2473,7 @@ function bindTodayEvents() {
         state.quizScores[lesson.day] = { best: Math.max(prev, score), last: score, total: lesson.quiz.length };
         state.dailyChecks[lesson.day] = { ...(state.dailyChecks[lesson.day] || {}), quiz: true };
         logStudyMinutes(5);
+        playChime(score >= Math.ceil(lesson.quiz.length * 0.7) ? 'complete' : 'pass');
         showToast(`ได้คะแนนควิซ ${score}/${lesson.quiz.length} คะแนน!`);
         persistAndSync();
       }
@@ -2226,6 +2604,47 @@ function bindLabEvents() {
   document.querySelectorAll('[data-kanji-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       kanjiFilter = btn.dataset.kanjiFilter;
+      render();
+    });
+  });
+
+  // Vocaloid Song Library tab bindings
+  const vocSearch = document.getElementById('vocaloid-search-input');
+  if (vocSearch) {
+    vocSearch.addEventListener('input', (e) => {
+      vocaloidQuery = e.target.value;
+      const pos = vocSearch.selectionStart;
+      render();
+      const next = document.getElementById('vocaloid-search-input');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-voc-mood]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      vocaloidMoodFilter = btn.dataset.vocMood;
+      render();
+    });
+  });
+
+  document.getElementById('toggle-voclib-recall')?.addEventListener('click', () => {
+    vocaloidLibRecall = !vocaloidLibRecall;
+    vocaloidLibRevealed = new Set();
+    render();
+  });
+
+  document.getElementById('reset-voclib-recall')?.addEventListener('click', () => {
+    vocaloidLibRevealed = new Set();
+    render();
+  });
+
+  document.querySelectorAll('[data-voclib-reveal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      vocaloidLibRevealed.add(btn.dataset.voclibReveal);
+      if (btn.dataset.revealSpeak) speakJapanese(btn.dataset.revealSpeak, state.settings.speechRate || 0.85);
       render();
     });
   });

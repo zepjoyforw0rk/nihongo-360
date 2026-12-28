@@ -6,6 +6,7 @@ import { KANJI_LIST } from './kanji.js';
 import { VOCAB_LIST } from './vocab.js';
 import { GRAMMAR_LIST } from './grammar.js';
 import { TRAVEL_SCENARIOS } from './travel.js';
+import { VOCALOID_VOCAB, getVocaloidForDay } from './vocaloid.js';
 
 export const PHASES = [
   {
@@ -14,7 +15,7 @@ export const PHASES = [
     shortName: 'เดือน 1 • อักษร & ทักทาย',
     days: [1, 30],
     level: 'Zero → Kana Master',
-    recommendedMins: 35,
+    recommendedMins: 28,
     color: '#C83E37',
     goal: 'อ่านฮิรางานะและคาตาคานะคล่อง 100% + พูดทักทาย/ขอบคุณ/ตัวเลขเอาตัวรอดได้',
   },
@@ -24,7 +25,7 @@ export const PHASES = [
     shortName: 'เดือน 2–3 • พื้นฐาน N5',
     days: [31, 90],
     level: 'JLPT N5 (Part 1)',
-    recommendedMins: 40,
+    recommendedMins: 28,
     color: '#2B5B84',
     goal: 'แต่งประโยคสุภาพ ます/です ใช้คำช่วยหลักได้ถูก รู้คำศัพท์พื้นฐานและคันจิ 40 ตัวแรก',
   },
@@ -34,7 +35,7 @@ export const PHASES = [
     shortName: 'เดือน 4–5 • ครบสูตร N5',
     days: [91, 150],
     level: 'JLPT N5 Complete',
-    recommendedMins: 40,
+    recommendedMins: 28,
     color: '#2E7D5B',
     goal: 'ผันรูป て / ない / た คล่อง ขออนุญาต-ขอร้องได้ จบคันจิ N5 และผ่าน Checkpoint N5',
   },
@@ -44,7 +45,7 @@ export const PHASES = [
     shortName: 'เดือน 6–8 • เอาตัวรอดเที่ยวญี่ปุ่น',
     days: [151, 225],
     level: 'Travel Ready',
-    recommendedMins: 40,
+    recommendedMins: 28,
     color: '#D4822A',
     goal: 'รับมือสนามบิน รถไฟ โรงแรม ร้านอาหาร คอนบินิ ช้อปปิ้ง และเหตุฉุกเฉินได้จริง',
   },
@@ -54,7 +55,7 @@ export const PHASES = [
     shortName: 'เดือน 9–11 • อัปเลเวล N4',
     days: [226, 315],
     level: 'JLPT N4 Core',
-    recommendedMins: 45,
+    recommendedMins: 30,
     color: '#6B4C9A',
     goal: 'ใช้รูปสามารถ (ทำได้) เงื่อนไข (たら) ลองทำดู (てみる) ฟัง Keigo พนักงานออก และรู้คันจิ 100 ตัว',
   },
@@ -64,7 +65,7 @@ export const PHASES = [
     shortName: 'เดือน 12 • พร้อมบินญี่ปุ่น!',
     days: [316, 360],
     level: 'Trip Ready + N5/N4 Solid',
-    recommendedMins: 35,
+    recommendedMins: 28,
     color: '#B8336A',
     goal: 'จำลองการเดินทางตั้งแต่ลงเครื่องจนกลับบ้าน ฝึกฟังความเร็วธรรมชาติ 1.0x–1.15x',
   },
@@ -310,38 +311,71 @@ export function getDayLesson(dayNum) {
     }));
   }
 
-  // Generate 5 targeted multiple-choice quiz questions for today
-  const quiz = buildDailyQuiz({ day, kanaItems, kanjiItems, vocabItems, grammarItem, travelItem });
+  // Daily Vocaloid / Hatsune Miku song vocabulary & memorable phrases (3 fresh items/day)
+  const vocaloidItems = getVocaloidForDay(day, 3);
 
-  // Build 4 Daily Study Blocks (Standard 35-45m vs Express 20m)
+  // Enrich shadowing with 2 memorable Vocaloid song hooks so speaking practice is longer & more fun
+  const combinedShadowing = [
+    ...shadowingSentences,
+    ...vocaloidItems.slice(0, 2).map((v) => ({
+      jp: v.hookJp,
+      romaji: v.hookRomaji,
+      th: `${v.hookTh}`,
+      songBadge: `🎤 ${v.song}`,
+    })),
+  ];
+
+  // Generate 8 targeted multiple-choice quiz questions (including 2 Vocaloid / Miku song questions)
+  const quiz = buildDailyQuiz({ day, kanaItems, kanjiItems, vocabItems, vocaloidItems, grammarItem, travelItem });
+
+  // Build 5 Realistic Daily Study Blocks (Standard ~28m vs Express ~16m)
   const blocks = [
     {
       id: 'srs',
-      name: '1. อุ่นเครื่อง & ทบทวนแฟลชการ์ด (SRS)',
-      standardMin: 10,
-      expressMin: 5,
-      desc: 'ทบทวนตัวอักษร คำศัพท์ และประโยคที่ถึงรอบความจำวันนี้',
+      name: '1. อุ่นเครื่องแฟลชการ์ด (SRS)',
+      standardMin: 5,
+      expressMin: 3,
+      desc: 'ทบทวนอักษร คำศัพท์ คันจิ และศัพท์เพลง Miku ที่ถึงรอบความจำวันนี้',
+      actionLabel: '🃏 ไปทบทวน SRS',
+      actionView: 'srs',
     },
     {
       id: 'core',
-      name: '2. บทเรียนหลักประจำวัน',
-      standardMin: 15,
-      expressMin: 8,
-      desc: kanaItems.length > 0 ? 'จำตัวอักษรด้วยทริก + ฝึกคัดบนกระดาน' : 'ศึกษาโครงสร้างไวยากรณ์ คันจิ และคำศัพท์ใหม่',
+      name: '2. บทเรียนหลัก + คัดเขียน & ทายคำศัพท์',
+      standardMin: 8,
+      expressMin: 5,
+      desc: kanaItems.length > 0
+        ? 'จำตัวอักษร + คัดบนกระดาน 3 รอบ + ปิดคำแปลทดสอบคำศัพท์วันนี้'
+        : 'ศึกษาไวยากรณ์ คัดคันจิประจำวัน และปิดคำแปลทดสอบคำศัพท์วันนี้',
+      actionLabel: '✍️ เริ่มฝึกเลย',
+      actionAnchor: kanaItems.length > 0 ? 'today-writing-section' : kanjiItems.length > 0 ? 'today-kanji-section' : 'today-vocab-section',
+    },
+    {
+      id: 'vocaloid',
+      name: '3. 🎤 ศัพท์ & ท่อนจำจากเพลง Vocaloid / Miku',
+      standardMin: 5,
+      expressMin: 3,
+      desc: 'จำ 3 คำศัพท์พร้อมท่อนฮิตจากเพลง Miku ฟังเสียงและลองปิดคำแปลทายความหมาย',
+      actionLabel: '🎵 ไปฝึกศัพท์ Miku',
+      actionAnchor: 'vocaloid-section',
     },
     {
       id: 'shadowing',
-      name: '3. ฝึกฟัง & พูดตาม (Shadowing)',
-      standardMin: 10,
-      expressMin: 4,
-      desc: 'กดฟังเสียงญี่ปุ่น 0.85x → 1.0x แล้วออกเสียงตามให้ชินปาก',
+      name: '4. 🎧 ฝึกฟัง & พูดตาม (Shadowing 2 สปีด)',
+      standardMin: 5,
+      expressMin: 2,
+      desc: 'ฟังและพูดตาม 2 รอบ: รอบช้า (0.75x) ให้ชัดคำ → รอบปกติ (1.0x) ให้คล่องปาก',
+      actionLabel: '🎧 เริ่มฝึกพูดตาม',
+      actionAnchor: 'shadowing-section',
     },
     {
       id: 'quiz',
-      name: '4. แบบทดสอบสั้นประจำวัน (Mini Quiz)',
+      name: '5. 🎯 แบบทดสอบประจำวัน (Mini Quiz 8 ข้อ)',
       standardMin: 5,
       expressMin: 3,
-      desc: 'เช็กความเข้าใจ 5 ข้อเพื่อบันทึกวันเรียนและต่อ Streak!',
+      desc: 'วัดผลรวมบทเรียนหลัก + ศัพท์เพลง Vocaloid 8 ข้อ เพื่อบันทึกวันเรียนและต่อ Streak!',
+      actionLabel: '🎯 ทำแบบทดสอบ',
+      actionAnchor: 'daily-quiz-section',
     },
   ];
 
@@ -362,9 +396,10 @@ export function getDayLesson(dayNum) {
     dakutenNotes: showDakuten ? DAKUTEN_NOTES : [],
     kanjiItems,
     vocabItems,
+    vocaloidItems,
     grammarItem,
     travelItem,
-    shadowingSentences,
+    shadowingSentences: combinedShadowing,
     quiz,
   };
 }
@@ -380,7 +415,7 @@ function deterministicShuffle(arr, seed) {
   return copy;
 }
 
-function buildDailyQuiz({ day, kanaItems, kanjiItems, vocabItems }) {
+function buildDailyQuiz({ day, kanaItems, kanjiItems, vocabItems, vocaloidItems = [] }) {
   const questions = [];
 
   // 1. Kana questions if Phase 1
@@ -423,11 +458,15 @@ function buildDailyQuiz({ day, kanaItems, kanjiItems, vocabItems }) {
     });
   }
 
-  // 3. Vocab questions until we have 5 questions
-  const needed = 5 - questions.length;
-  const vSource = vocabItems.length >= needed ? vocabItems : sliceWrap(VOCAB_LIST, day * 3, Math.max(needed, 5));
-  for (let i = 0; i < needed; i++) {
+  // 3. Vocab questions (fill up to 6 core questions before adding 2 Vocaloid questions)
+  const targetCoreCount = 6;
+  const needed = Math.max(2, targetCoreCount - questions.length);
+  const vSource = vocabItems.length >= needed ? vocabItems : sliceWrap(VOCAB_LIST, day * 3, Math.max(needed, 6));
+  const usedVocabIds = new Set();
+  for (let i = 0; i < needed && questions.length < targetCoreCount; i++) {
     const v = vSource[i % vSource.length];
+    if (usedVocabIds.has(v.id)) continue;
+    usedVocabIds.add(v.id);
     const distractors = deterministicShuffle(
       VOCAB_LIST.filter((x) => x.id !== v.id && x.th !== v.th),
       day * 29 + i
@@ -443,7 +482,45 @@ function buildDailyQuiz({ day, kanaItems, kanjiItems, vocabItems }) {
     });
   }
 
-  return questions.slice(0, 5);
+  // 4. Vocaloid / Hatsune Miku Song Vocabulary questions (2 per day!)
+  if (vocaloidItems.length > 0) {
+    const v1 = vocaloidItems[0];
+    const d1 = deterministicShuffle(
+      VOCALOID_VOCAB.filter((x) => x.id !== v1.id && x.th !== v1.th),
+      day * 37 + 1
+    )
+      .slice(0, 3)
+      .map((x) => x.th);
+    questions.push({
+      badge: `🎤 ${v1.song}`,
+      prompt: `คำว่า 「${v1.word}」 (${v1.kana}) จากเพลง ${v1.song} แปลว่าอะไร?`,
+      speak: v1.word,
+      options: deterministicShuffle([v1.th, ...d1], day * 41 + 1),
+      answer: v1.th,
+      explain: `${v1.word} (${v1.romaji}) = "${v1.th}" — ท่อนจำ: 「${v1.hookJp}」 (${v1.hookTh})`,
+    });
+
+    if (vocaloidItems.length > 1) {
+      const v2 = vocaloidItems[1];
+      const d2 = deterministicShuffle(
+        VOCALOID_VOCAB.filter((x) => x.id !== v2.id && x.word !== v2.word),
+        day * 43 + 2
+      )
+        .slice(0, 3)
+        .map((x) => `${x.word} (${x.kana})`);
+      const correct2 = `${v2.word} (${v2.kana})`;
+      questions.push({
+        badge: `🎤 ${v2.song}`,
+        prompt: `ในเพลง ${v2.song} คำที่แปลว่า "${v2.th}" คือข้อใด?`,
+        speak: v2.hookJp,
+        options: deterministicShuffle([correct2, ...d2], day * 47 + 2),
+        answer: correct2,
+        explain: `${v2.word} (${v2.kana}) = ${v2.th} • จากท่อน 「${v2.hookJp}」`,
+      });
+    }
+  }
+
+  return questions.slice(0, 8);
 }
 
 const _srsDeckCache = new Map();
@@ -458,10 +535,10 @@ export function getSrsItemsUpToDay(maxDay) {
   const items = [];
   const seen = new Set();
 
-  const addItem = (id, front, reading, romaji, back, type, speak) => {
+  const addItem = (id, front, reading, romaji, back, type, speak, extra = null) => {
     if (seen.has(id)) return;
     seen.add(id);
-    items.push({ id, front, reading, romaji, back, type, speak: speak || front });
+    items.push({ id, front, reading, romaji, back, type, speak: speak || front, ...(extra || {}) });
   };
 
   for (let d = 1; d <= cap; d++) {
@@ -474,6 +551,18 @@ export function getSrsItemsUpToDay(maxDay) {
     }
     for (const v of lesson.vocabItems) {
       addItem(`vocab_${v.id}`, v.jp, v.kana, v.romaji, v.th, 'คำศัพท์', v.jp);
+    }
+    for (const mv of lesson.vocaloidItems || []) {
+      addItem(
+        `voc_${mv.id}`,
+        mv.word,
+        mv.kana,
+        mv.romaji,
+        mv.th,
+        '🎤 Vocaloid',
+        mv.word,
+        { song: mv.song, singer: mv.singer, producer: mv.producer, hookJp: mv.hookJp, hookTh: mv.hookTh }
+      );
     }
     if (lesson.travelItem) {
       lesson.travelItem.dialogues.forEach((dlg, idx) => {
