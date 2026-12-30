@@ -15,6 +15,8 @@
   --amber-soft: rgba(201, 122, 29, 0.12);
   --miku: #009B95;
   --miku-soft: rgba(0, 155, 149, 0.11);
+  --ado: #2563EB;
+  --ado-soft: rgba(37, 99, 235, 0.12);
   --shadow: 0 4px 18px rgba(30, 36, 48, 0.06);
   --radius: 16px;
   --radius-sm: 10px;
@@ -37,7 +39,55 @@
   --amber-soft: rgba(240, 169, 78, 0.16);
   --miku: #39D5CC;
   --miku-soft: rgba(57, 213, 204, 0.16);
+  --ado: #60A5FA;
+  --ado-soft: rgba(96, 165, 250, 0.18);
   --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+
+/* Oshi Theme: Hatsune Miku Cyan Stage */
+[data-theme="miku"] {
+  --bg: #08171B;
+  --surface: #0F2329;
+  --surface-soft: #16313A;
+  --border: #214954;
+  --text: #ECFAFA;
+  --muted: #8EB8BF;
+  --accent: #39C5BB;
+  --accent-soft: rgba(57, 197, 187, 0.18);
+  --indigo: #5CE1E6;
+  --indigo-soft: rgba(92, 225, 230, 0.16);
+  --matcha: #4ADE80;
+  --matcha-soft: rgba(74, 222, 128, 0.16);
+  --amber: #F472B6;
+  --amber-soft: rgba(244, 114, 182, 0.18);
+  --miku: #39E5DA;
+  --miku-soft: rgba(57, 229, 218, 0.2);
+  --ado: #60A5FA;
+  --ado-soft: rgba(96, 165, 250, 0.18);
+  --shadow: 0 8px 28px rgba(0, 20, 28, 0.45);
+}
+
+/* Oshi Theme: Ado Blue Rose Midnight */
+[data-theme="ado"] {
+  --bg: #090C18;
+  --surface: #11162B;
+  --surface-soft: #19213E;
+  --border: #283561;
+  --text: #F0F4FF;
+  --muted: #94A3C8;
+  --accent: #3B82F6;
+  --accent-soft: rgba(59, 130, 246, 0.2);
+  --indigo: #818CF8;
+  --indigo-soft: rgba(129, 140, 248, 0.18);
+  --matcha: #34D399;
+  --matcha-soft: rgba(52, 211, 153, 0.16);
+  --amber: #FB7185;
+  --amber-soft: rgba(251, 113, 133, 0.18);
+  --miku: #39D5CC;
+  --miku-soft: rgba(57, 213, 204, 0.16);
+  --ado: #60A5FA;
+  --ado-soft: rgba(96, 165, 250, 0.22);
+  --shadow: 0 8px 28px rgba(4, 7, 22, 0.55);
 }
 
 * {
@@ -1658,8 +1708,350 @@ h3 {
   transform: translateX(-50%) translateY(0);
 }
 
+/* === Vocaloid × Ado Oshi Studio, Concert Ticket, Lyric Quiz & Chorus Breakdown === */
+.pill.ado {
+  background: var(--ado-soft);
+  color: var(--ado);
+}
+
+.vocaloid-card.ado-card {
+  border-color: color-mix(in srgb, var(--ado) 38%, var(--border));
+}
+
+.vocaloid-card.ado-card .vocaloid-hook-box {
+  border-left-color: var(--ado);
+}
+
+.music-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.music-mode-pill {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.music-mode-pill:hover {
+  border-color: var(--miku);
+  color: var(--text);
+}
+
+.music-mode-pill.active {
+  background: var(--miku-soft);
+  border-color: var(--miku);
+  color: var(--miku);
+}
+
+.music-mode-pill.active.ado-mode {
+  background: var(--ado-soft);
+  border-color: var(--ado);
+  color: var(--ado);
+}
+
+.theme-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.theme-chip {
+  border: 1.5px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 9px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: transform 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.theme-chip:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+}
+
+.theme-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* Collectible Concert Live Ticket */
+.oshi-ticket {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1.5px solid color-mix(in srgb, var(--miku) 45%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--miku) 18%, var(--surface)) 0%, var(--surface) 52%, color-mix(in srgb, var(--ado) 20%, var(--surface)) 100%);
+  box-shadow: var(--shadow);
+  margin-bottom: 16px;
+}
+
+.oshi-ticket-main {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.oshi-ticket-stub {
+  border-left: 2px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
+  padding: 16px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  background: color-mix(in srgb, var(--surface-soft) 72%, transparent);
+}
+
+.oshi-rank-title {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.oshi-ticket-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.oshi-ticket-stat {
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.oshi-ticket-stat strong {
+  display: block;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.oshi-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.oshi-badges-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.oshi-badge-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.15s ease;
+}
+
+.oshi-badge-card.unlocked {
+  border-color: color-mix(in srgb, var(--miku) 55%, var(--border));
+  background: linear-gradient(155deg, color-mix(in srgb, var(--miku) 10%, var(--surface)), var(--surface));
+}
+
+.oshi-badge-card.locked {
+  opacity: 0.72;
+}
+
+.oshi-badge-icon {
+  font-size: 26px;
+  line-height: 1;
+}
+
+/* Lyric Listening Quiz */
+.lyric-quiz-stage {
+  border: 1.5px solid color-mix(in srgb, var(--miku) 40%, var(--border));
+  border-radius: 16px;
+  padding: 18px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lyric-quiz-play-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--miku-soft), var(--ado-soft));
+  border: 1px solid color-mix(in srgb, var(--miku) 35%, var(--border));
+}
+
+.lyric-quiz-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.lyric-quiz-opt {
+  text-align: left;
+  border: 1.5px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.lyric-quiz-opt:hover:not(:disabled) {
+  border-color: var(--miku);
+}
+
+.lyric-quiz-opt.correct {
+  border-color: var(--matcha);
+  background: var(--matcha-soft);
+  color: var(--matcha);
+}
+
+.lyric-quiz-opt.wrong {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Chorus Breakdown Studio */
+.chorus-song-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.chorus-song-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chorus-song-btn.active {
+  border-color: var(--miku);
+  background: var(--miku-soft);
+  color: var(--miku);
+}
+
+.chorus-song-btn.active.ado-song {
+  border-color: var(--ado);
+  background: var(--ado-soft);
+  color: var(--ado);
+}
+
+.chorus-line-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: var(--surface);
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chorus-line-card.speaking {
+  border-color: var(--miku);
+  box-shadow: 0 0 0 2px var(--miku-soft);
+}
+
+.chorus-tokens-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chorus-token-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chorus-token-btn:hover {
+  border-color: var(--miku);
+}
+
+.chorus-note {
+  font-size: 12.5px;
+  background: var(--surface-soft);
+  border-left: 3px solid var(--amber);
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--text);
+}
+
+.oshi-mini-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  margin-bottom: 16px;
+  border: 1px solid color-mix(in srgb, var(--miku) 35%, var(--border));
+  background: linear-gradient(135deg, var(--miku-soft), var(--ado-soft));
+}
+
 /* Responsive Mobile Layout */
 @media (max-width: 860px) {
+  .oshi-ticket {
+    grid-template-columns: 1fr;
+  }
+
+  .oshi-ticket-stub {
+    border-left: none;
+    border-top: 2px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
+    flex-direction: row;
+    justify-content: space-between;
+    text-align: left;
+  }
   .sidebar {
     display: none;
   }

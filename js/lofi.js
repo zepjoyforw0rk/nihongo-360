@@ -6,7 +6,10 @@
 export const DEFAULT_YT_VIDEO_ID = 'gdssxLx7ofs';
 
 export const LOFI_TRACKS = [
-  { id: 'yt_miku', name: 'STUDY WITH MIKU', label: '🎧 STUDY WITH MIKU (YouTube)', kind: 'youtube', youtubeId: DEFAULT_YT_VIDEO_ID },
+  { id: 'yt_miku', name: 'STUDY WITH MIKU (Part 1)', label: '🎧 STUDY WITH MIKU (Part 1)', kind: 'youtube', youtubeId: DEFAULT_YT_VIDEO_ID },
+  { id: 'yt_miku4', name: 'STUDY WITH MIKU (Part 4)', label: '🩵 STUDY WITH MIKU (Part 4)', kind: 'youtube', youtubeId: 'Xc0Foh110fg' },
+  { id: 'yt_ado_chill', name: 'Ado Music Box Study BGM', label: '🌹 Ado Music Box Chill BGM', kind: 'youtube', youtubeId: 'ktp0OZHytsc' },
+  { id: 'yt_custom', name: 'YouTube โปรดของฉัน', label: '🔗 ลิงก์ YouTube โปรดของฉัน', kind: 'youtube', youtubeId: null },
   { id: 'tokyo', name: 'Tokyo Rain', label: '🌧️ Tokyo Rain (ออฟไลน์)', kind: 'synth', bpm: 72, drums: true, ambience: 'rain' },
   { id: 'kyoto', name: 'Kyoto Cafe', label: '🍵 Kyoto Cafe (ออฟไลน์)', kind: 'synth', bpm: 76, drums: true, ambience: 'vinyl' },
   { id: 'midnight', name: 'Midnight Study', label: '🌙 Midnight Study (ออฟไลน์)', kind: 'synth', bpm: 64, drums: false, ambience: 'vinyl' },
@@ -150,7 +153,11 @@ class LofiPlayer {
   }
 
   getActiveYouTubeId() {
-    return this.customYoutubeId || DEFAULT_YT_VIDEO_ID;
+    const track = this.getTrack();
+    if (track.id === 'yt_custom') {
+      return this.customYoutubeId || DEFAULT_YT_VIDEO_ID;
+    }
+    return track.youtubeId || this.customYoutubeId || DEFAULT_YT_VIDEO_ID;
   }
 
   getState() {
@@ -160,6 +167,7 @@ class LofiPlayer {
       trackId: this.trackId,
       isYouTube: track.kind === 'youtube',
       youtubeId: this.getActiveYouTubeId(),
+      customYoutubeId: this.customYoutubeId,
       volume: this.volume,
       track,
     };
@@ -184,7 +192,7 @@ class LofiPlayer {
     const id = extractYouTubeId(urlOrId);
     if (!id) return null;
     this.customYoutubeId = id;
-    this.trackId = 'yt_miku';
+    this.trackId = 'yt_custom';
     if (this.playing) {
       this._stopSynth();
       this._startYouTube(true);
@@ -522,7 +530,8 @@ class LofiPlayer {
     if (wasPlaying) {
       if (this.isYouTubeTrack()) {
         this._stopSynth();
-        this._startYouTube(false);
+        const needsReload = this.ytLoadedVideoId !== this.getActiveYouTubeId() && !this.ytReady;
+        this._startYouTube(needsReload);
       } else {
         this._pauseYouTube();
         this._startSynth();

@@ -4,6 +4,7 @@
 import { VOCALOID_PACK_2 } from './vocaloid_pack2.js';
 import { VOCALOID_PACK_3 } from './vocaloid_pack3.js';
 import { VOCALOID_PACK_4 } from './vocaloid_pack4.js';
+import { ADO_VOCAB } from './ado.js';
 
 const VOCALOID_PACK_1 = [
   {
@@ -1028,21 +1029,52 @@ const VOCALOID_PACK_1 = [
   },
 ];
 
-export const VOCALOID_VOCAB = [
+export const VOCALOID_ONLY_VOCAB = [
   ...VOCALOID_PACK_1,
   ...VOCALOID_PACK_2,
   ...VOCALOID_PACK_3,
   ...VOCALOID_PACK_4,
+].map((item) => ({ artistGroup: 'vocaloid', ...item }));
+
+export { ADO_VOCAB };
+
+export const VOCALOID_VOCAB = [
+  ...VOCALOID_ONLY_VOCAB,
+  ...ADO_VOCAB,
 ];
 
-// Deterministic daily selection: returns 3 fresh Vocaloid/Miku items for a given day (1-360)
-// With 360 unique items, Days 1-120 deliver brand-new Vocaloid words every day with zero repeats!
-export function getVocaloidForDay(day, count = 3) {
-  const n = VOCALOID_VOCAB.length;
-  const start = ((Math.max(1, Number(day) || 1) - 1) * count) % n;
+// Deterministic daily selection: returns 3 fresh song vocab items for a given day (1-360)
+// mode: 'mix' (2 Vocaloid + 1 Ado), 'vocaloid' (3 Vocaloid), 'ado' (3 Ado)
+export function getVocaloidForDay(day, count = 3, mode = 'mix') {
+  const d = Math.max(1, Number(day) || 1);
+  if (mode === 'ado') {
+    const n = ADO_VOCAB.length;
+    const start = ((d - 1) * count) % n;
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      out.push(ADO_VOCAB[(start + i) % n]);
+    }
+    return out;
+  }
+  if (mode === 'vocaloid') {
+    const n = VOCALOID_ONLY_VOCAB.length;
+    const start = ((d - 1) * count) % n;
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      out.push(VOCALOID_ONLY_VOCAB[(start + i) % n]);
+    }
+    return out;
+  }
+  // Default 'mix': 2 Vocaloid + 1 Ado (keeps every day fresh for Vocaloid × Ado fans!)
+  const vCount = Math.max(1, count - 1);
+  const vStart = ((d - 1) * vCount) % VOCALOID_ONLY_VOCAB.length;
+  const aStart = (d - 1) % ADO_VOCAB.length;
   const out = [];
-  for (let i = 0; i < count; i++) {
-    out.push(VOCALOID_VOCAB[(start + i) % n]);
+  for (let i = 0; i < vCount; i++) {
+    out.push(VOCALOID_ONLY_VOCAB[(vStart + i) % VOCALOID_ONLY_VOCAB.length]);
+  }
+  if (count >= 2) {
+    out.push(ADO_VOCAB[aStart]);
   }
   return out;
 }

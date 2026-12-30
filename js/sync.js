@@ -19,14 +19,17 @@ export function createInitialState() {
     studyLog: {}, // { 'YYYY-MM-DD': minutes }
     freeWriteTotal: 0, // Total characters completed in casual endless writing practice
     songTimestamps: {}, // { [vocaloidItemId]: startSeconds } — user-pinned word clips
+    lyricQuizStats: { played: 0, correct: 0, bestStreak: 0 }, // Lyric Listening Quiz stats
+    masteredSongs: [], // Array of chorus breakdown IDs user has completed
     settings: {
       tripDate: '2027-12-15',
       startDate: todayStr,
       dailyMode: 'standard', // 'standard' (35-45m) | 'express' (20m)
+      musicMode: 'mix', // 'mix' (Vocaloid × Ado) | 'vocaloid' | 'ado'
       showRomaji: true,
       speechRate: 0.85,
       audioEngine: 'auto',
-      theme: 'light',
+      theme: 'light', // 'light' | 'dark' | 'miku' | 'ado'
       lofiTrack: 'yt_miku',
       lofiYoutubeId: 'gdssxLx7ofs',
       lofiVolume: 0.35,
@@ -51,6 +54,8 @@ export function loadLocalState() {
       ...base,
       ...parsed,
       songTimestamps: { ...(parsed.songTimestamps || {}) },
+      lyricQuizStats: { ...base.lyricQuizStats, ...(parsed.lyricQuizStats || {}) },
+      masteredSongs: Array.isArray(parsed.masteredSongs) ? parsed.masteredSongs : [],
       settings: mergedSettings,
     };
   } catch {
@@ -101,6 +106,16 @@ export function mergeStates(a, b) {
 
   const freeWriteTotal = Math.max(Number(older.freeWriteTotal || 0), Number(newer.freeWriteTotal || 0));
   const songTimestamps = { ...(older.songTimestamps || {}), ...(newer.songTimestamps || {}) };
+  const lqA = older.lyricQuizStats || {};
+  const lqB = newer.lyricQuizStats || {};
+  const lyricQuizStats = {
+    played: Math.max(Number(lqA.played || 0), Number(lqB.played || 0)),
+    correct: Math.max(Number(lqA.correct || 0), Number(lqB.correct || 0)),
+    bestStreak: Math.max(Number(lqA.bestStreak || 0), Number(lqB.bestStreak || 0)),
+  };
+  const masteredSongs = Array.from(
+    new Set([...(older.masteredSongs || []), ...(newer.masteredSongs || [])])
+  ).sort();
 
   return {
     ...createInitialState(),
@@ -113,6 +128,8 @@ export function mergeStates(a, b) {
     studyLog,
     freeWriteTotal,
     songTimestamps,
+    lyricQuizStats,
+    masteredSongs,
     settings: {
       ...createInitialState().settings,
       ...(older.settings || {}),

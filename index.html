@@ -52,6 +52,9 @@
         <button class="nav-btn" data-view="lab">
           <span class="nav-ico">✍️</span><span>อักษร &amp; คันจิ</span>
         </button>
+        <button class="nav-btn" data-view="oshi">
+          <span class="nav-ico">🎤</span><span>สตูดิโอ Miku×Ado</span>
+        </button>
         <button class="nav-btn" data-view="freewrite">
           <span class="nav-ico">🎮</span><span>ฝึกเขียนเล่นๆ</span>
         </button>
@@ -65,13 +68,16 @@
 
       <div class="sidebar-footer">
         <div class="lofi-widget" id="lofi-sidebar-widget">
-          <button class="lofi-play-btn" id="lofi-toggle-side" title="เปิด/ปิดเพลง Lofi เบาๆ ระหว่างฝึก">
+          <button class="lofi-play-btn" id="lofi-toggle-side" title="เปิด/ปิดเพลง BGM เบาๆ ระหว่างฝึก">
             <span class="lofi-dot"></span>
             <span id="lofi-side-label">🎵 เปิดเพลง Lofi</span>
           </button>
           <div class="lofi-extra">
-            <select id="lofi-track-side" class="select lofi-select" aria-label="เลือกแนวเพลง Lofi">
-              <option value="yt_miku">🎧 STUDY WITH MIKU</option>
+            <select id="lofi-track-side" class="select lofi-select" aria-label="เลือกแนวเพลง BGM">
+              <option value="yt_miku">🎧 STUDY WITH MIKU (Part 1)</option>
+              <option value="yt_miku4">🩵 STUDY WITH MIKU (Part 4)</option>
+              <option value="yt_ado_chill">🌹 Ado Music Box Chill BGM</option>
+              <option value="yt_custom">🔗 ลิงก์ YouTube โปรดของฉัน</option>
               <option value="tokyo">🌧️ Tokyo Rain (ออฟไลน์)</option>
               <option value="kyoto">🍵 Kyoto Cafe (ออฟไลน์)</option>
               <option value="midnight">🌙 Midnight Study (ออฟไลน์)</option>
@@ -89,7 +95,7 @@
         </div>
         <div class="quick-toggles">
           <button class="ghost-btn small" id="toggle-romaji-side" title="เปิด/ปิดคำอ่านโรมาจิ">Romaji: เปิด</button>
-          <button class="ghost-btn small" id="toggle-theme-side" title="สลับโหมดมืด/สว่าง">🌙</button>
+          <button class="ghost-btn small" id="toggle-theme-side" title="สลับธีม: สว่าง / มืด / 🩵 Miku / 🌹 Ado">🌙</button>
         </div>
       </div>
     </aside>
@@ -107,9 +113,9 @@
         </div>
         <div class="mobile-actions">
           <button class="icon-btn" id="lofi-toggle-mobile" title="เปิด/ปิดเพลง Lofi">🎵</button>
+          <button class="icon-btn" data-view="travel" title="เที่ยวญี่ปุ่นจริง">✈️</button>
           <button class="icon-btn" data-view="freewrite" title="ฝึกเขียนเล่นๆ">🎮</button>
-          <button class="icon-btn" id="toggle-romaji-mobile" title="เปิด/ปิดโรมาจิ">Aa</button>
-          <button class="icon-btn" id="toggle-theme-mobile" title="สลับธีม">🌙</button>
+          <button class="icon-btn" id="toggle-theme-mobile" title="สลับธีม: สว่าง / มืด / Miku / Ado">🌙</button>
           <button class="icon-btn" data-view="sync" title="ซิงก์ข้ามเครื่อง">📱</button>
         </div>
       </header>
@@ -117,8 +123,11 @@
       <!-- Mobile Lofi Mini Bar (shown when playing) -->
       <div class="mobile-lofi-bar" id="mobile-lofi-bar" hidden>
         <span class="lofi-dot active"></span>
-        <select id="lofi-track-mobile" class="select lofi-select" aria-label="เลือกแนวเพลง Lofi">
-          <option value="yt_miku">🎧 STUDY WITH MIKU</option>
+        <select id="lofi-track-mobile" class="select lofi-select" aria-label="เลือกแนวเพลง BGM">
+          <option value="yt_miku">🎧 MIKU Study 1</option>
+          <option value="yt_miku4">🩵 MIKU Study 4</option>
+          <option value="yt_ado_chill">🌹 Ado Chill BGM</option>
+          <option value="yt_custom">🔗 YouTube ของฉัน</option>
           <option value="tokyo">🌧️ Tokyo Rain</option>
           <option value="kyoto">🍵 Kyoto Cafe</option>
           <option value="midnight">🌙 Midnight Study</option>
@@ -137,8 +146,8 @@
       <button class="tab-btn active" data-view="today">
         <span>📅</span><small>วันนี้</small>
       </button>
-      <button class="tab-btn" data-view="roadmap">
-        <span>🗺️</span><small>360 วัน</small>
+      <button class="tab-btn" data-view="oshi">
+        <span>🎤</span><small>โอชิ</small>
       </button>
       <button class="tab-btn" data-view="srs">
         <span>🃏</span><small>ทบทวน</small>
@@ -146,18 +155,18 @@
       <button class="tab-btn" data-view="lab">
         <span>✍️</span><small>อักษร</small>
       </button>
-      <button class="tab-btn" data-view="travel">
-        <span>✈️</span><small>เที่ยว</small>
+      <button class="tab-btn" data-view="roadmap">
+        <span>🗺️</span><small>360 วัน</small>
       </button>
     </nav>
   </div>
 
-  <!-- Floating Compact YouTube Lofi Player Dock (STUDY WITH MIKU / custom YouTube) -->
+  <!-- Floating Compact YouTube Lofi Player Dock (STUDY WITH MIKU / Ado Chill / Custom YouTube) -->
   <div id="yt-lofi-dock" class="yt-lofi-dock" hidden>
     <div class="yt-lofi-header">
-      <span class="yt-lofi-title">🎧 STUDY WITH MIKU</span>
+      <span class="yt-lofi-title" id="yt-lofi-title-text">🎧 STUDY WITH MIKU</span>
       <div class="yt-lofi-actions">
-        <button class="yt-mini-btn" id="yt-change-url-btn" title="เปลี่ยนลิงก์ YouTube Lofi">🔗</button>
+        <button class="yt-mini-btn" id="yt-change-url-btn" title="เปลี่ยนลิงก์ YouTube โปรด">🔗</button>
         <button class="yt-mini-btn" id="yt-minimize-btn" title="ซ่อน/แสดงจอวิดีโอ (เพลงยังเล่นต่อ)">—</button>
         <button class="yt-mini-btn" id="yt-close-btn" title="ปิดเพลง">✕</button>
       </div>

@@ -1,7 +1,9 @@
 import { HIRAGANA, KATAKANA, DAKUTEN_NOTES } from './data/kana.js';
 import { KANJI_LIST } from './data/kanji.js';
 import { TRAVEL_SCENARIOS } from './data/travel.js';
-import { VOCALOID_VOCAB, getVocaloidYoutubeUrl } from './data/vocaloid.js';
+import { VOCALOID_VOCAB, VOCALOID_ONLY_VOCAB, ADO_VOCAB, getVocaloidYoutubeUrl } from './data/vocaloid.js';
+import { CHORUS_BREAKDOWNS } from './data/chorus_breakdowns.js';
+import { computeOshiProfile, buildLyricQuizQuestion } from './oshi.js';
 import {
   getVocaloidVideoId,
   getPresetTimestamp,
@@ -51,6 +53,7 @@ let vocabRecallMode = false;
 let vocabRevealed = new Set();
 let vocaloidRecallMode = false;
 let vocaloidRevealed = new Set();
+let vocaloidArtistFilter = 'all'; // 'all' | 'vocaloid' | 'ado'
 let vocaloidMoodFilter = 'ทั้งหมด';
 let vocaloidQuery = '';
 let vocaloidLibRecall = false;
@@ -62,6 +65,15 @@ let travelRoleplay = false;
 let travelRevealed = new Set();
 let roadmapPhaseFilter = 0; // 0 = all
 let showCloudPairQr = false;
+
+// Oshi Studio transient states (Lyric Listening Quiz + Chorus Breakdown)
+let oshiTab = 'quiz'; // 'quiz' | 'chorus' | 'badges'
+let lyricQuizFilter = 'all'; // 'all' | 'vocaloid' | 'ado'
+let lyricQuizQuestion = null;
+let lyricQuizPickedId = null;
+let lyricQuizSessionStreak = 0;
+let lyricQuizShowHint = false;
+let activeChorusId = CHORUS_BREAKDOWNS[0].id;
 
 // In-app floating Vocaloid song mini-player state
 let activeSongVideoId = null;
@@ -336,15 +348,37 @@ function daysUntilTrip() {
   return Math.max(0, diff);
 }
 
+const THEME_CYCLE = ['light', 'dark', 'miku', 'ado'];
+const THEME_META = {
+  light: { icon: '☀️', label: 'สว่าง', color: '#C83E37' },
+  dark: { icon: '🌙', label: 'มืด', color: '#12151C' },
+  miku: { icon: '🩵', label: 'Miku Teal', color: '#08171B' },
+  ado: { icon: '🌹', label: 'Ado Blue Rose', color: '#090C18' },
+};
+
 function applyTheme() {
-  const theme = state.settings.theme === 'dark' ? 'dark' : 'light';
+  const raw = state.settings.theme;
+  const theme = THEME_META[raw] ? raw : 'light';
   document.documentElement.setAttribute('data-theme', theme);
-  const icon = theme === 'dark' ? '☀️' : '🌙';
+  const meta = THEME_META[theme];
   const sBtn = document.getElementById('toggle-theme-side');
   const mBtn = document.getElementById('toggle-theme-mobile');
-  if (sBtn) sBtn.textContent = icon;
-  if (mBtn) mBtn.textContent = icon;
+  if (sBtn) sBtn.textContent = meta.icon;
+  if (mBtn) mBtn.textContent = meta.icon;
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeColorMeta) themeColorMeta.setAttribute('content', meta.color);
   if (activeCanvas) activeCanvas.render();
+}
+
+function setOshiTheme(themeName) {
+  if (!THEME_META[themeName]) return;
+  state.settings.theme = themeName;
+  applyTheme();
+  persistAndSync();
+  showToast(`🎨 เปลี่ยนเป็นธีม ${THEME_META[themeName].icon} ${THEME_META[themeName].label} แล้ว!`);
+  if (currentView === 'today' || currentView === 'oshi' || currentView === 'sync') {
+    render();
+  }
 }
 
 function updateRomajiButtons() {
@@ -442,11 +476,12 @@ function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed
     : tsLabel
     ? `▶ ฟังช็อตนี้ (${tsLabel})`
     : '▶ เล่นเพลงในแอป';
+  const isAdo = v.artistGroup === 'ado' || String(v.singer || '').toLowerCase() === 'ado';
   return `
-    <article class="vocaloid-card">
+    <article class="vocaloid-card ${isAdo ? 'ado-card' : ''}">
       <div class="vocaloid-song-bar">
         <div class="vocaloid-song-meta">
-          <span class="pill miku">🎵 ${escapeHtml(v.song)}</span>
+          <span class="pill ${isAdo ? 'ado' : 'miku'}">${isAdo ? '🌹' : '🎵'} ${escapeHtml(v.song)}</span>
           <span class="muted" style="font-size:12px;">${escapeHtml(v.singer)} • ${escapeHtml(v.producer)}</span>
         </div>
         <div style="display:flex;gap:5px;flex-wrap:wrap;">
@@ -517,7 +552,8 @@ function renderVocaloidCard(v, { showRomaji = true, recallMode = false, revealed
 // VIEW 1: TODAY'S DAILY ROUTINE
 // ==========================================
 function renderTodayView() {
-  const lesson = getDayLesson(state.currentDay);
+  const musicMode = state.settings.musicMode || 'mix';
+  const lesson = getDayLesson(state.currentDay, musicMode);
   const checks = state.dailyChecks[lesson.day] || {};
   const isCompleted = state.completedDays.includes(lesson.day);
   const mode = state.settings.dailyMode || 'standard';
@@ -531,8 +567,25 @@ function renderTodayView() {
   const maxLearned = Math.max(state.currentDay, ...(state.completedDays || [1]));
   const srsStats = getSrsStats(getSrsItemsUpToDay(maxLearned), state.srs);
   const doneBlocks = lesson.blocks.filter((b) => Boolean(checks[b.id])).length;
+  const oshi = computeOshiProfile(state, computeStreak(state.studyLog));
+  const curTheme = state.settings.theme || 'light';
 
   return `
+    <div class="oshi-mini-banner">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span style="font-size:22px;">${oshi.rank.icon}</span>
+        <div>
+          <div style="font-weight:700;font-size:13.5px;">แรงก์โอชิ: ${escapeHtml(oshi.rank.title)} <span class="muted" style="font-weight:500;">(${oshi.xp} XP • เหรียญ ${oshi.unlockedCount}/${oshi.badges.length})</span></div>
+          <div class="muted" style="font-size:12px;">ฟังทายคำจากช็อตเพลง • แกะท่อนฮุก Miku × Ado • เก็บบัตรคอนเสิร์ต</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="music-mode-pill ${curTheme === 'miku' ? 'active' : ''}" data-quick-theme="miku" title="เปิดธีม Hatsune Miku">🩵 ธีม Miku</button>
+        <button type="button" class="music-mode-pill ${curTheme === 'ado' ? 'active ado-mode' : ''}" data-quick-theme="ado" title="เปิดธีม Ado กุหลาบน้ำเงิน">🌹 ธีม Ado</button>
+        <button type="button" class="btn small miku" data-view-jump="oshi">🎤 สตูดิโอ Miku×Ado</button>
+      </div>
+    </div>
+
     <section class="hero-card">
       <div class="hero-top">
         <div>
@@ -903,12 +956,17 @@ function renderTodayView() {
         <div class="vocaloid-header">
           <div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px;">
-              <span class="pill miku">🎤 Vocaloid / Hatsune Miku Daily</span>
-              <span class="pill" style="font-size:11.5px;">${lesson.vocaloidItems.length} คำ + ท่อนจำจากเพลงจริง</span>
+              <span class="pill miku">🎤 Vocaloid × Ado Daily</span>
+              <span class="pill" style="font-size:11.5px;">${lesson.vocaloidItems.length} คำ + ช็อตเพลงจริง</span>
               ${checks.vocaloid ? '<span class="pill matcha">✓ ฝึกวันนี้แล้ว</span>' : ''}
             </div>
-            <h2 style="margin:0;">🎵 ศัพท์ &amp; ท่อนจำจากเพลง Vocaloid ประจำวัน</h2>
-            <div class="muted" style="font-size:13px;margin-top:2px;">จำคำศัพท์ญี่ปุ่นผ่านท่อนเพลงที่ชอบ พร้อมชื่อเพลง คำแปลไทย และวิธีเอาไปใช้จริง!</div>
+            <h2 style="margin:0;">🎵 ศัพท์ &amp; ท่อนจำจากเพลง Vocaloid × Ado ประจำวัน</h2>
+            <div class="muted" style="font-size:13px;margin-top:2px;">เลือกสลับได้ทันทีว่าจะเรียนแบบผสมทั้งคู่, Vocaloid ล้วน หรือ Ado ล้วน!</div>
+            <div class="music-mode-bar" style="margin-top:8px;">
+              <button type="button" class="music-mode-pill ${musicMode === 'mix' ? 'active' : ''}" data-music-mode="mix">🩵🌹 ผสม Vocaloid × Ado</button>
+              <button type="button" class="music-mode-pill ${musicMode === 'vocaloid' ? 'active' : ''}" data-music-mode="vocaloid">🩵 Vocaloid ล้วน</button>
+              <button type="button" class="music-mode-pill ${musicMode === 'ado' ? 'active ado-mode' : ''}" data-music-mode="ado">🌹 Ado ล้วน</button>
+            </div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button class="btn small miku" id="play-vocaloid-hooks-btn">▶ ฟังท่อนจำทั้งหมด</button>
@@ -1329,6 +1387,8 @@ function getFilteredVocaloidItems() {
   }
   const vq = vocaloidQuery.trim().toLowerCase();
   return VOCALOID_VOCAB.filter((v) => {
+    const group = v.artistGroup === 'ado' ? 'ado' : 'vocaloid';
+    if (vocaloidArtistFilter !== 'all' && group !== vocaloidArtistFilter) return false;
     if (vocaloidMoodFilter !== 'ทั้งหมด' && v.mood !== vocaloidMoodFilter) return false;
     if (!vq) return true;
     const blob = `${v.word} ${v.kana} ${v.romaji} ${v.th} ${v.song} ${v.singer} ${v.producer} ${v.hookJp} ${v.hookTh}`.toLowerCase();
@@ -1394,18 +1454,21 @@ function renderLabView() {
     return k.tag === kanjiFilter;
   });
 
-  const vocaloidMoods = ['ทั้งหมด', 'คลาสสิก', 'สดใส', 'ร็อก/มันส์', 'ซึ้ง/กินใจ', 'ฮิตยุคใหม่'];
+  const vocaloidMoods =
+    vocaloidArtistFilter === 'ado'
+      ? ['ทั้งหมด', 'Ado ฮิต', 'Ado มันส์', 'Ado ซึ้ง', 'Ado ให้กำลังใจ', 'Ado เท่']
+      : ['ทั้งหมด', 'คลาสสิก', 'สดใส', 'ร็อก/มันส์', 'ซึ้ง/กินใจ', 'ฮิตยุคใหม่'];
 
   return `
     <section class="hero-card">
       <span class="pill">ห้องปฏิบัติการภาษาญี่ปุ่น</span>
-      <h1>✍️ ตารางฮิรางานะ คาตาคานะ กระดานคัด คันจิ &amp; คลังเพลง Vocaloid</h1>
+      <h1>✍️ ตารางฮิรางานะ คาตาคานะ กระดานคัด คันจิ &amp; คลังเพลง Vocaloid × Ado</h1>
       <div class="filter-bar" style="margin-top:12px;margin-bottom:0;">
         <button class="ghost-btn small ${labTab === 'hiragana' ? 'active' : ''}" data-lab-tab="hiragana">ฮิรางานะ (46)</button>
         <button class="ghost-btn small ${labTab === 'katakana' ? 'active' : ''}" data-lab-tab="katakana">คาตาคานะ (46)</button>
         <button class="ghost-btn small ${labTab === 'canvas' ? 'active' : ''}" data-lab-tab="canvas">กระดานฝึกเขียน</button>
         <button class="ghost-btn small ${labTab === 'kanji' ? 'active' : ''}" data-lab-tab="kanji">คันจิ 100 ตัว (N5/N4)</button>
-        <button class="ghost-btn small ${labTab === 'vocaloid' ? 'active miku-tab' : ''}" data-lab-tab="vocaloid">🎤 ศัพท์เพลง Vocaloid (${VOCALOID_VOCAB.length})</button>
+        <button class="ghost-btn small ${labTab === 'vocaloid' ? 'active miku-tab' : ''}" data-lab-tab="vocaloid">🎤 คลังเพลง Miku×Ado (${VOCALOID_VOCAB.length})</button>
         <button class="btn small matcha" data-view-jump="freewrite">🎮 ฝึกเขียนเล่นๆ (วนต่อเนื่อง)</button>
       </div>
     </section>
@@ -1527,9 +1590,9 @@ function renderLabView() {
       <section class="card vocaloid-section">
         <div class="vocaloid-header" style="margin-bottom:12px;">
           <div>
-            <span class="pill miku">🎤 คลังศัพท์เพลง Vocaloid / Hatsune Miku</span>
-            <h2 style="margin:6px 0 2px;">รวม ${VOCALOID_VOCAB.length} คำศัพท์ + ท่อนจำจากเพลงดัง (เรียนไม่ซ้ำ 120 วันติด!)</h2>
-            <div class="muted" style="font-size:13px;">ค้นหาตามชื่อเพลง โปรดิวเซอร์ คำญี่ปุ่น หรือความหมายไทย แล้วกดฟังเสียงหรือเปิดโหมดทายความหมายได้เลย!</div>
+            <span class="pill miku">🎤 คลังศัพท์เพลง Vocaloid × Ado</span>
+            <h2 style="margin:6px 0 2px;">รวม ${VOCALOID_VOCAB.length} คำศัพท์ (${VOCALOID_ONLY_VOCAB.length} Vocaloid + ${ADO_VOCAB.length} Ado) พร้อมช็อตเพลงจริง!</h2>
+            <div class="muted" style="font-size:13px;">ค้นหาตามชื่อเพลง ศิลปิน โปรดิวเซอร์ คำญี่ปุ่น หรือความหมายไทย แล้วกดฟังช็อตเพลงจริงได้เลย!</div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn small miku" id="voclib-random-btn">🎲 สุ่ม 3 คำฝึกเล่นๆ</button>
@@ -1540,7 +1603,13 @@ function renderLabView() {
           </div>
         </div>
 
-        <input id="vocaloid-search-input" class="input" style="margin-bottom:10px;" placeholder="ค้นหาเพลง โปรดิวเซอร์ หรือคำแปล เช่น Senbonzakura, DECO*27, wowaka, Kanaria, Ayase, เผ็ด, ซากุระ, รถไฟ..." value="${escapeHtml(vocaloidQuery)}" />
+        <div class="music-mode-bar" style="margin-bottom:10px;">
+          <button type="button" class="music-mode-pill ${!vocaloidRandomPick && vocaloidArtistFilter === 'all' ? 'active' : ''}" data-voc-artist="all">🎵 ทั้งหมด (${VOCALOID_VOCAB.length})</button>
+          <button type="button" class="music-mode-pill ${!vocaloidRandomPick && vocaloidArtistFilter === 'vocaloid' ? 'active' : ''}" data-voc-artist="vocaloid">🩵 Vocaloid (${VOCALOID_ONLY_VOCAB.length})</button>
+          <button type="button" class="music-mode-pill ${!vocaloidRandomPick && vocaloidArtistFilter === 'ado' ? 'active ado-mode' : ''}" data-voc-artist="ado">🌹 Ado (${ADO_VOCAB.length})</button>
+        </div>
+
+        <input id="vocaloid-search-input" class="input" style="margin-bottom:10px;" placeholder="ค้นหาเพลง ศิลปิน หรือคำแปล เช่น Ado, Usseewa, Odo, Senbonzakura, DECO*27, syudou, ซากุระ, หนวกหู..." value="${escapeHtml(vocaloidQuery)}" />
 
         <div class="filter-bar">
           ${vocaloidMoods
@@ -1756,17 +1825,36 @@ function renderSyncView() {
 
     <!-- Settings -->
     <section class="card">
-      <h2>⚙️ ตั้งค่าการเรียน</h2>
+      <h2>⚙️ ตั้งค่าการเรียน &amp; โอชิโหมด (Oshi Studio)</h2>
+
+      <div style="margin-bottom:14px;">
+        <label class="muted" style="font-size:13px;display:block;margin-bottom:6px;">🎨 ธีมสีหน้าจอ (เลือกธีมประจำโอชิได้เลย!)</label>
+        <div class="theme-picker-grid">
+          <button type="button" class="theme-chip ${(state.settings.theme || 'light') === 'light' ? 'active' : ''}" data-quick-theme="light">☀️ โหมดสว่าง</button>
+          <button type="button" class="theme-chip ${state.settings.theme === 'dark' ? 'active' : ''}" data-quick-theme="dark">🌙 โหมดมืด</button>
+          <button type="button" class="theme-chip ${state.settings.theme === 'miku' ? 'active' : ''}" data-quick-theme="miku">🩵 ธีม Hatsune Miku</button>
+          <button type="button" class="theme-chip ${state.settings.theme === 'ado' ? 'active' : ''}" data-quick-theme="ado">🌹 ธีม Ado กุหลาบน้ำเงิน</button>
+        </div>
+      </div>
+
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;">
         <div>
-          <label class="muted" style="font-size:13px;">วันที่วางแผนบินไปญี่ปุ่น (ปลายปีหน้า)</label>
+          <label class="muted" style="font-size:13px;">วันที่วางแผนบินไปญี่ปุ่น</label>
           <input type="date" id="setting-trip-date" class="input" value="${escapeHtml(state.settings.tripDate)}" />
         </div>
         <div>
           <label class="muted" style="font-size:13px;">โหมดเวลาเรียนเริ่มต้นต่อวัน</label>
           <select id="setting-daily-mode" class="select">
-            <option value="standard" ${state.settings.dailyMode === 'standard' ? 'selected' : ''}>โหมดปกติ (~28 นาที/วัน รวมศัพท์เพลง Miku) — แนะนำ</option>
+            <option value="standard" ${state.settings.dailyMode === 'standard' ? 'selected' : ''}>โหมดปกติ (~28 นาที/วัน รวมศัพท์เพลง) — แนะนำ</option>
             <option value="express" ${state.settings.dailyMode === 'express' ? 'selected' : ''}>โหมดวันยุ่ง (~16 นาที/วัน)</option>
+          </select>
+        </div>
+        <div>
+          <label class="muted" style="font-size:13px;">โหมดคลังศัพท์เพลงประจำวัน</label>
+          <select id="setting-music-mode" class="select">
+            <option value="mix" ${(state.settings.musicMode || 'mix') === 'mix' ? 'selected' : ''}>🩵🌹 ผสม Vocaloid × Ado (แนะนำ)</option>
+            <option value="vocaloid" ${state.settings.musicMode === 'vocaloid' ? 'selected' : ''}>🩵 Vocaloid ล้วน (360 คำ)</option>
+            <option value="ado" ${state.settings.musicMode === 'ado' ? 'selected' : ''}>🌹 Ado ล้วน (45 คำ)</option>
           </select>
         </div>
         <div>
@@ -1785,6 +1873,13 @@ function renderSyncView() {
               <option value="native" ${state.settings.audioEngine === 'native' ? 'selected' : ''}>เสียงในเครื่อง (Web Speech)</option>
             </select>
             <button class="btn small indigo" id="test-audio-btn" style="white-space:nowrap;flex-shrink:0;">🔊 ทดสอบ</button>
+          </div>
+        </div>
+        <div>
+          <label class="muted" style="font-size:13px;">🔗 ลิงก์ YouTube BGM โปรดของฉัน (เปิดคลอตอนฝึก)</label>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="setting-custom-bgm-url" class="input" placeholder="วางลิงก์ YouTube หรือ Video ID..." value="${escapeHtml(state.settings.lofiYoutubeId ? `https://www.youtube.com/watch?v=${state.settings.lofiYoutubeId}` : '')}" />
+            <button class="btn small miku" id="apply-custom-bgm-btn" style="white-space:nowrap;flex-shrink:0;">🎵 บันทึก</button>
           </div>
         </div>
       </div>
@@ -1976,6 +2071,298 @@ function renderFreeWriteView() {
 }
 
 // ==========================================
+// VIEW 8: VOCALOID × ADO OSHI STUDIO
+// (Live Ticket, Lyric Listening Quiz, Chorus Breakdown, Badges & Themes)
+// ==========================================
+function ensureLyricQuizQuestion(forceNew = false) {
+  if (!forceNew && lyricQuizQuestion) return lyricQuizQuestion;
+  const excludeId = lyricQuizQuestion?.item?.id || null;
+  lyricQuizQuestion = buildLyricQuizQuestion(
+    VOCALOID_VOCAB,
+    getVocaloidVideoId,
+    getEffectiveSongTimestamp,
+    lyricQuizFilter,
+    excludeId
+  );
+  lyricQuizPickedId = null;
+  lyricQuizShowHint = false;
+  return lyricQuizQuestion;
+}
+
+function renderOshiView() {
+  const showRomaji = state.settings.showRomaji !== false;
+  const streak = computeStreak(state.studyLog);
+  const oshi = computeOshiProfile(state, streak);
+  const curTheme = state.settings.theme || 'light';
+  const masteredSet = new Set(state.masteredSongs || []);
+  const activeChorus = CHORUS_BREAKDOWNS.find((c) => c.id === activeChorusId) || CHORUS_BREAKDOWNS[0];
+  const q = oshiTab === 'quiz' ? ensureLyricQuizQuestion(false) : null;
+  const lqStats = state.lyricQuizStats || { played: 0, correct: 0, bestStreak: 0 };
+
+  return `
+    <!-- Collectible Oshi Concert Live Ticket -->
+    <section class="oshi-ticket">
+      <div class="oshi-ticket-main">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+          <span class="pill miku">🩵 VOCALOID × ADO LIVE PASS</span>
+          <span class="pill ado">🌹 NIHONGO 360 TOUR</span>
+          <span class="pill amber">${oshi.xp} XP</span>
+        </div>
+        <div class="oshi-rank-title">${oshi.rank.icon} ${escapeHtml(oshi.rank.title)}</div>
+        <div class="muted" style="font-size:13px;">${escapeHtml(oshi.rank.sub)}</div>
+        ${
+          oshi.nextRank
+            ? `
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;">
+              <span class="muted">ขั้นถัดไป: ${oshi.nextRank.icon} ${escapeHtml(oshi.nextRank.title)}</span>
+              <strong>${oshi.nextRankPct}%</strong>
+            </div>
+            <div class="progress-track"><div class="progress-fill" style="width:${oshi.nextRankPct}%;background:linear-gradient(90deg,var(--miku),var(--ado));"></div></div>
+          </div>
+        `
+            : `<div style="font-size:12.5px;color:var(--matcha);font-weight:700;">👑 ถึงแรงก์สูงสุดแล้ว! พร้อมบินดูไลฟ์ Miku &amp; Ado ที่ญี่ปุ่น!</div>`
+        }
+        <div class="oshi-ticket-stats">
+          <div class="oshi-ticket-stat"><span class="muted">Streak</span><strong>${streak} วัน 🔥</strong></div>
+          <div class="oshi-ticket-stat"><span class="muted">ศัพท์สะสม</span><strong>${oshi.learnedCards} คำ</strong></div>
+          <div class="oshi-ticket-stat"><span class="muted">ทายเพลงถูก</span><strong>${oshi.lyricCorrect} ข้อ</strong></div>
+          <div class="oshi-ticket-stat"><span class="muted">แกะท่อนฮุก</span><strong>${oshi.masteredSongsCount}/${CHORUS_BREAKDOWNS.length} เพลง</strong></div>
+        </div>
+      </div>
+      <div class="oshi-ticket-stub">
+        <div style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;" class="muted">SEAT • VIP</div>
+        <div style="font-size:28px;font-weight:800;line-height:1.1;color:var(--miku);">${daysUntilTrip()}</div>
+        <div class="muted" style="font-size:11.5px;">วันสู่ทริปญี่ปุ่น ✈️</div>
+        <div style="font-size:12px;font-weight:700;">🏅 ${oshi.unlockedCount}/${oshi.badges.length} เหรียญ</div>
+      </div>
+    </section>
+
+    <!-- Instant Oshi Theme & Studio Subtabs -->
+    <section class="card" style="padding:14px 16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <div style="font-weight:700;font-size:13.5px;">🎨 สลับธีมโอชิทันที</div>
+        <div class="music-mode-bar">
+          <button type="button" class="music-mode-pill ${curTheme === 'light' ? 'active' : ''}" data-quick-theme="light">☀️ สว่าง</button>
+          <button type="button" class="music-mode-pill ${curTheme === 'dark' ? 'active' : ''}" data-quick-theme="dark">🌙 มืด</button>
+          <button type="button" class="music-mode-pill ${curTheme === 'miku' ? 'active' : ''}" data-quick-theme="miku">🩵 Miku Teal</button>
+          <button type="button" class="music-mode-pill ${curTheme === 'ado' ? 'active ado-mode' : ''}" data-quick-theme="ado">🌹 Ado Blue Rose</button>
+        </div>
+      </div>
+      <div class="oshi-subtabs" style="margin-bottom:0;">
+        <button type="button" class="btn small ${oshiTab === 'quiz' ? 'miku' : 'ghost-btn'}" data-oshi-tab="quiz">🎧 ทายคำจากช็อตเพลงจริง</button>
+        <button type="button" class="btn small ${oshiTab === 'chorus' ? 'miku' : 'ghost-btn'}" data-oshi-tab="chorus">🎤 แกะท่อนฮุกเพลงโปรด (${CHORUS_BREAKDOWNS.length})</button>
+        <button type="button" class="btn small ${oshiTab === 'badges' ? 'miku' : 'ghost-btn'}" data-oshi-tab="badges">🎫 เหรียญ &amp; แท่งไฟโอชิ (${oshi.unlockedCount}/${oshi.badges.length})</button>
+        <button type="button" class="ghost-btn small" id="oshi-open-music-lib-btn">📚 คลังเพลงทั้งหมด (${VOCALOID_VOCAB.length} คำ)</button>
+      </div>
+    </section>
+
+    ${
+      oshiTab === 'quiz'
+        ? `
+      <section class="lyric-quiz-stage">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div>
+            <span class="pill miku">🎧 Lyric Listening Challenge</span>
+            <h2 style="margin:6px 0 2px;">ฟังช็อตเพลงจริง แล้วทายความหมาย!</h2>
+            <div class="muted" style="font-size:13px;">สุ่มจากคลังช็อตปักหมุดจริงกว่า ${q ? q.eligibleCount : 100} ช็อต (Vocaloid × Ado) — ตอบถูกได้ +8 XP ต่อข้อ!</div>
+          </div>
+          <div class="music-mode-bar">
+            <button type="button" class="music-mode-pill ${lyricQuizFilter === 'all' ? 'active' : ''}" data-lq-filter="all">🎵 ทั้งหมด</button>
+            <button type="button" class="music-mode-pill ${lyricQuizFilter === 'vocaloid' ? 'active' : ''}" data-lq-filter="vocaloid">🩵 Vocaloid</button>
+            <button type="button" class="music-mode-pill ${lyricQuizFilter === 'ado' ? 'active ado-mode' : ''}" data-lq-filter="ado">🌹 Ado</button>
+          </div>
+        </div>
+
+        <div class="stats-row" style="margin:0;">
+          <div class="stat-card"><div class="muted">คอมโบรอบนี้</div><div class="num" style="color:var(--amber);">${lyricQuizSessionStreak} 🔥</div></div>
+          <div class="stat-card"><div class="muted">ตอบถูกสะสม</div><div class="num" style="color:var(--matcha);">${lqStats.correct} / ${lqStats.played}</div></div>
+          <div class="stat-card"><div class="muted">สถิติสูงสุด</div><div class="num" style="color:var(--miku);">${lqStats.bestStreak} ติด</div></div>
+        </div>
+
+        ${
+          q
+            ? `
+          <div class="lyric-quiz-play-box">
+            <div>
+              <div style="font-size:12px;" class="muted">โจทย์คำศัพท์ในช็อตนี้</div>
+              <div class="jp" style="font-size:26px;font-weight:800;line-height:1.2;">${escapeHtml(q.item.word)}</div>
+              <div class="muted jp" style="font-size:13px;">${escapeHtml(q.item.kana)}${showRomaji ? ` • ${escapeHtml(q.item.romaji)}` : ''}</div>
+              ${
+                lyricQuizShowHint || lyricQuizPickedId
+                  ? `<div style="font-size:12.5px;margin-top:4px;">🎵 จากเพลง: <strong>${escapeHtml(q.item.song)}</strong> (${escapeHtml(q.item.singer)})</div>`
+                  : `<button type="button" class="ghost-btn small" id="lq-hint-btn" style="margin-top:6px;">💡 แอบดูชื่อเพลง</button>`
+              }
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn miku" id="lq-play-clip-btn">▶ ฟังช็อตเพลงจริง (${formatTimestamp(q.startSec)})</button>
+              <button type="button" class="speak-btn" data-speak="${escapeHtml(q.item.hookJp)}">🔊 ฟังเสียงท่อน (TTS)</button>
+            </div>
+          </div>
+
+          <div style="font-weight:600;font-size:14px;">คำว่า <span class="jp" style="color:var(--miku);">「${escapeHtml(q.item.word)}」</span> ที่ร้องในท่อนนี้ แปลว่าอะไร?</div>
+
+          <div class="lyric-quiz-options">
+            ${q.options
+              .map((opt) => {
+                const answered = lyricQuizPickedId !== null;
+                let cls = '';
+                if (answered) {
+                  if (opt.isCorrect) cls = 'correct';
+                  else if (lyricQuizPickedId === opt.id) cls = 'wrong';
+                }
+                return `
+                  <button type="button" class="lyric-quiz-opt ${cls}" data-lq-pick="${escapeHtml(opt.id)}" ${answered ? 'disabled' : ''}>
+                    ${escapeHtml(opt.th)}
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+
+          ${
+            lyricQuizPickedId !== null
+              ? `
+            <div class="vocaloid-hook-box" style="margin-top:4px;">
+              <div style="flex:1;">
+                <div class="vocaloid-hook-label">
+                  ${lyricQuizPickedId === q.item.id ? '🎉 ถูกต้อง! (+8 XP)' : '💡 เฉลยท่อนนี้'} — ${escapeHtml(q.item.song)}
+                </div>
+                <div class="jp vocaloid-hook-jp">「${escapeHtml(q.item.hookJp)}」</div>
+                <div class="muted jp" style="font-size:12.5px;">${escapeHtml(q.item.hookKana)}${showRomaji ? ` • ${escapeHtml(q.item.hookRomaji)}` : ''}</div>
+                <div style="font-size:13.5px;margin-top:3px;"><strong>${escapeHtml(q.item.hookTh)}</strong></div>
+                ${q.item.tip ? `<div class="muted" style="font-size:12.5px;margin-top:5px;">💡 ${escapeHtml(q.item.tip)}</div>` : ''}
+              </div>
+              <button type="button" class="btn small miku" id="lq-next-btn">ข้อต่อไป ⏭️</button>
+            </div>
+          `
+              : `<div style="display:flex;justify-content:flex-end;"><button type="button" class="ghost-btn small" id="lq-next-btn">⏭️ สุ่มข้อใหม่</button></div>`
+          }
+        `
+            : `<div class="muted">ไม่พบเพลงที่มีช็อตปักหมุดในหมวดนี้</div>`
+        }
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      oshiTab === 'chorus'
+        ? `
+      <section class="card">
+        <div style="margin-bottom:12px;">
+          <span class="pill ${activeChorus.artistGroup === 'ado' ? 'ado' : 'miku'}">🎤 โหมดแกะท่อนฮุกเพลงโปรด + ร้องตาม (Sing-Along)</span>
+          <h2 style="margin:6px 0 2px;">เลือกเพลงที่ชอบแล้วแกะทีละคำ + ไวยากรณ์!</h2>
+          <div class="muted" style="font-size:13px;">แตะคำย่อยแต่ละป้ายเพื่อฟังเสียงเดี่ยวๆ หรือกดเล่นช้า 0.75x ฝึกร้องตามให้เป๊ะก่อนเปิด MV จริง!</div>
+        </div>
+
+        <div class="chorus-song-picker">
+          ${CHORUS_BREAKDOWNS.map((c) => {
+            const isAct = c.id === activeChorus.id;
+            const isDone = masteredSet.has(c.id);
+            const isAdo = c.artistGroup === 'ado';
+            return `
+              <button type="button" class="chorus-song-btn ${isAct ? 'active' : ''} ${isAdo ? 'ado-song' : ''}" data-chorus-pick="${escapeHtml(c.id)}">
+                ${isAdo ? '🌹' : '🩵'} ${escapeHtml(c.title)} ${isDone ? '✓' : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:14px;border-radius:14px;background:var(--surface-soft);margin-bottom:14px;">
+          <div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <span class="pill ${activeChorus.artistGroup === 'ado' ? 'ado' : 'miku'}">${activeChorus.artistGroup === 'ado' ? '🌹 Ado' : '🩵 Vocaloid'}</span>
+              <span class="pill indigo">${escapeHtml(activeChorus.level)}</span>
+              ${masteredSet.has(activeChorus.id) ? '<span class="pill matcha">✓ แกะเพลงนี้จบแล้ว!</span>' : ''}
+            </div>
+            <h3 style="margin:6px 0 2px;">${escapeHtml(activeChorus.title)} — ${escapeHtml(activeChorus.singer)}</h3>
+            <div class="muted" style="font-size:12.5px;">Producer: ${escapeHtml(activeChorus.producer)} • ${escapeHtml(activeChorus.vibe)}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn small miku" id="chorus-play-mv-btn">▶ ฟังท่อนฮุก MV จริง (${formatTimestamp(activeChorus.startSec)})</button>
+            <button type="button" class="btn small indigo" id="chorus-shadow-slow-btn">🐢 ร้องตามช้า (0.75x)</button>
+            <button type="button" class="btn small matcha" id="chorus-shadow-fast-btn">⚡ สปีดจริง (1.0x)</button>
+          </div>
+        </div>
+
+        ${activeChorus.lines
+          .map(
+            (ln, idx) => `
+          <div class="chorus-line-card" id="chorus-line-${idx}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+              <div>
+                <div class="jp" style="font-size:19px;font-weight:700;">「${escapeHtml(ln.jp)}」</div>
+                <div class="muted jp" style="font-size:12.5px;">${escapeHtml(ln.kana)}${showRomaji ? ` • ${escapeHtml(ln.romaji)}` : ''}</div>
+                <div style="font-size:14px;margin-top:3px;"><strong>${escapeHtml(ln.th)}</strong></div>
+              </div>
+              <button type="button" class="speak-btn" data-speak="${escapeHtml(ln.jp)}">🔊 ฟังวรรคนี้</button>
+            </div>
+            <div class="chorus-tokens-row">
+              ${ln.tokens
+                .map(
+                  (tk) => `
+                <button type="button" class="chorus-token-btn" data-speak="${escapeHtml(tk.jp.replace(/〜/g, ''))}" title="แตะเพื่อฟังคำนี้">
+                  <strong class="jp">${escapeHtml(tk.jp)}</strong>
+                  <span class="muted">${escapeHtml(tk.th)}</span>
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+            <div class="chorus-note">💡 <strong>เกร็ดภาษา:</strong> ${escapeHtml(ln.note)}</div>
+          </div>
+        `
+          )
+          .join('')}
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;padding-top:12px;border-top:1px dashed var(--border);">
+          <span class="muted" style="font-size:12.5px;">แกะท่อนฮุกจบ 1 เพลงได้ +40 XP และช่วยปลดล็อกเหรียญ 🎤 นักแกะท่อนฮุก!</span>
+          <button type="button" class="btn small ${masteredSet.has(activeChorus.id) ? 'matcha' : 'miku'}" id="chorus-toggle-mastered-btn">
+            ${masteredSet.has(activeChorus.id) ? '✓ แกะท่อนฮุกเพลงนี้จบแล้ว!' : '✅ ฉันเข้าใจและร้องท่อนฮุกนี้ได้แล้ว!'}
+          </button>
+        </div>
+      </section>
+    `
+        : ''
+    }
+
+    ${
+      oshiTab === 'badges'
+        ? `
+      <section class="card">
+        <div style="margin-bottom:14px;">
+          <span class="pill amber">🎫 Oshi Milestones &amp; Collectibles</span>
+          <h2 style="margin:6px 0 2px;">เหรียญ &amp; แท่งไฟสะสม (${oshi.unlockedCount}/${oshi.badges.length})</h2>
+          <div class="muted" style="font-size:13px;">ปลดล็อกของสะสมโอชิจากการเรียนสม่ำเสมอ ทายเพลง แกะท่อนฮุก และฝึกเขียน!</div>
+        </div>
+        <div class="oshi-badges-grid">
+          ${oshi.badges
+            .map(
+              (b) => `
+            <div class="oshi-badge-card ${b.unlocked ? 'unlocked' : 'locked'}">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="oshi-badge-icon">${b.icon}</span>
+                <span class="pill ${b.unlocked ? 'matcha' : ''}" style="font-size:11px;">${b.unlocked ? '✓ ปลดล็อกแล้ว' : '🔒 ล็อกอยู่'}</span>
+              </div>
+              <div style="font-weight:700;font-size:14.5px;">${escapeHtml(b.title)}</div>
+              <div class="muted" style="font-size:12.5px;">${escapeHtml(b.desc)}</div>
+              <div style="font-size:11.5px;margin-top:auto;padding-top:4px;color:${b.unlocked ? 'var(--matcha)' : 'var(--muted)'};font-weight:600;">
+                ความคืบหน้า: ${escapeHtml(b.progress)}
+              </div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </section>
+    `
+        : ''
+    }
+  `;
+}
+
+// ==========================================
 // RENDER & EVENT WIRING
 // ==========================================
 function render() {
@@ -1984,6 +2371,7 @@ function render() {
   if (!root) return;
 
   if (currentView === 'today') root.innerHTML = renderTodayView();
+  else if (currentView === 'oshi') root.innerHTML = renderOshiView();
   else if (currentView === 'roadmap') root.innerHTML = renderRoadmapView();
   else if (currentView === 'srs') root.innerHTML = renderSrsView();
   else if (currentView === 'lab') root.innerHTML = renderLabView();
@@ -2028,6 +2416,13 @@ function bindViewEvents() {
     });
   });
 
+  // Global quick theme chips (Today banner, Oshi Studio, Settings)
+  document.querySelectorAll('[data-quick-theme]').forEach((el) => {
+    el.addEventListener('click', () => {
+      setOshiTheme(el.dataset.quickTheme);
+    });
+  });
+
   // Global in-app Vocaloid song mini-player buttons
   document.querySelectorAll('[data-play-yt-id]').forEach((el) => {
     el.addEventListener('click', handlePlayInAppSongClick);
@@ -2047,6 +2442,7 @@ function bindViewEvents() {
   });
 
   if (currentView === 'today') bindTodayEvents();
+  else if (currentView === 'oshi') bindOshiEvents();
   else if (currentView === 'roadmap') bindRoadmapEvents();
   else if (currentView === 'srs') bindSrsEvents();
   else if (currentView === 'lab') bindLabEvents();
@@ -2289,8 +2685,153 @@ function bindCanvasControls(canvasEl, initialChar) {
   });
 }
 
+function bindOshiEvents() {
+  document.querySelectorAll('[data-oshi-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      oshiTab = btn.dataset.oshiTab;
+      render();
+    });
+  });
+
+  document.getElementById('oshi-open-music-lib-btn')?.addEventListener('click', () => {
+    labTab = 'vocaloid';
+    setView('lab');
+  });
+
+  // Lyric Listening Quiz bindings
+  document.querySelectorAll('[data-lq-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      lyricQuizFilter = btn.dataset.lqFilter;
+      ensureLyricQuizQuestion(true);
+      render();
+    });
+  });
+
+  document.getElementById('lq-hint-btn')?.addEventListener('click', () => {
+    lyricQuizShowHint = true;
+    render();
+  });
+
+  document.getElementById('lq-play-clip-btn')?.addEventListener('click', () => {
+    const q = ensureLyricQuizQuestion(false);
+    if (!q) return;
+    playInAppSong({
+      videoId: q.videoId,
+      itemId: q.item.id,
+      word: lyricQuizPickedId ? q.item.word : '🎧 ทายคำจากช็อตนี้',
+      title: lyricQuizShowHint || lyricQuizPickedId ? q.item.song : '🎧 โจทย์ทายคำจากช็อตเพลง',
+      ytUrl: getVocaloidYoutubeUrl(q.item),
+      forceStartSec: q.startSec,
+      alwaysPlay: true,
+    });
+  });
+
+  document.querySelectorAll('[data-lq-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (lyricQuizPickedId !== null) return;
+      const q = ensureLyricQuizQuestion(false);
+      if (!q) return;
+      const pickedId = btn.dataset.lqPick;
+      lyricQuizPickedId = pickedId;
+      const isRight = pickedId === q.item.id;
+      if (!state.lyricQuizStats || typeof state.lyricQuizStats !== 'object') {
+        state.lyricQuizStats = { played: 0, correct: 0, bestStreak: 0 };
+      }
+      state.lyricQuizStats.played += 1;
+      if (isRight) {
+        state.lyricQuizStats.correct += 1;
+        lyricQuizSessionStreak += 1;
+        state.lyricQuizStats.bestStreak = Math.max(state.lyricQuizStats.bestStreak || 0, lyricQuizSessionStreak);
+        logStudyMinutes(1);
+        playChime('complete');
+        showToast(`🎉 ถูกต้อง! 「${q.item.word}」 = ${q.item.th} (+8 XP)`);
+      } else {
+        lyricQuizSessionStreak = 0;
+        playChime('pass');
+        showToast(`💡 คำตอบคือ: ${q.item.th}`);
+      }
+      persistAndSync();
+      render();
+    });
+  });
+
+  document.getElementById('lq-next-btn')?.addEventListener('click', () => {
+    ensureLyricQuizQuestion(true);
+    render();
+  });
+
+  // Chorus Breakdown bindings
+  document.querySelectorAll('[data-chorus-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeChorusId = btn.dataset.chorusPick;
+      stopSpeaking();
+      render();
+    });
+  });
+
+  const activeChorus = CHORUS_BREAKDOWNS.find((c) => c.id === activeChorusId) || CHORUS_BREAKDOWNS[0];
+
+  document.getElementById('chorus-play-mv-btn')?.addEventListener('click', () => {
+    playInAppSong({
+      videoId: activeChorus.videoId,
+      itemId: activeChorus.id,
+      word: `ท่อนฮุก ${activeChorus.title}`,
+      title: `${activeChorus.title} — ${activeChorus.singer}`,
+      ytUrl: buildYoutubeWatchUrl(activeChorus.videoId, activeChorus.startSec),
+      forceStartSec: activeChorus.startSec,
+      alwaysPlay: true,
+    });
+  });
+
+  const runChorusShadow = async (rate, label) => {
+    showToast(`🎤 เริ่มฝึกร้องตามท่อนฮุก (${label})...`);
+    await playShadowingSequence(
+      activeChorus.lines.map((l) => ({ jp: l.jp })),
+      rate,
+      (idx) => {
+        document.querySelectorAll('[id^="chorus-line-"]').forEach((el) => el.classList.remove('speaking'));
+        if (idx >= 0) document.getElementById(`chorus-line-${idx}`)?.classList.add('speaking');
+      }
+    );
+    document.querySelectorAll('[id^="chorus-line-"]').forEach((el) => el.classList.remove('speaking'));
+  };
+
+  document.getElementById('chorus-shadow-slow-btn')?.addEventListener('click', () => runChorusShadow(0.75, 'ช้า 0.75x'));
+  document.getElementById('chorus-shadow-fast-btn')?.addEventListener('click', () => runChorusShadow(1.0, 'สปีดจริง 1.0x'));
+
+  document.getElementById('chorus-toggle-mastered-btn')?.addEventListener('click', () => {
+    const list = Array.isArray(state.masteredSongs) ? [...state.masteredSongs] : [];
+    const idx = list.indexOf(activeChorus.id);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      state.masteredSongs = list;
+      showToast('เอาเครื่องหมายจบเพลงนี้ออกแล้ว');
+    } else {
+      list.push(activeChorus.id);
+      state.masteredSongs = list;
+      logStudyMinutes(5);
+      playChime('complete');
+      showToast(`🎉 สุดยอด! แกะท่อนฮุก ${activeChorus.title} จบแล้ว! (+40 XP)`);
+    }
+    persistAndSync();
+    render();
+  });
+}
+
 function bindTodayEvents() {
-  const lesson = getDayLesson(state.currentDay);
+  const lesson = getDayLesson(state.currentDay, state.settings.musicMode || 'mix');
+
+  document.querySelectorAll('[data-music-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextMode = btn.dataset.musicMode;
+      if (!['mix', 'vocaloid', 'ado'].includes(nextMode)) return;
+      state.settings.musicMode = nextMode;
+      persistAndSync();
+      const labels = { mix: '🩵🌹 ผสม Vocaloid × Ado', vocaloid: '🩵 Vocaloid ล้วน', ado: '🌹 Ado ล้วน' };
+      showToast(`🎵 เปลี่ยนโหมดเพลงประจำวันเป็น ${labels[nextMode]} แล้ว!`);
+      render();
+    });
+  });
 
   document.getElementById('prev-day-btn')?.addEventListener('click', () => {
     if (state.currentDay > 1) {
@@ -2876,6 +3417,16 @@ function bindLabEvents() {
     showToast('🎲 สุ่ม 3 คำศัพท์เพลง Vocaloid ใหม่ให้แล้วครับ!');
   });
 
+  document.querySelectorAll('[data-voc-artist]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      vocaloidArtistFilter = btn.dataset.vocArtist || 'all';
+      vocaloidMoodFilter = 'ทั้งหมด';
+      vocaloidRandomPick = null;
+      vocaloidLibLimit = 30;
+      render();
+    });
+  });
+
   document.querySelectorAll('[data-voc-mood]').forEach((btn) => {
     btn.addEventListener('click', () => {
       vocaloidMoodFilter = btn.dataset.vocMood;
@@ -3057,6 +3608,29 @@ function bindSyncEvents() {
     showToast('บันทึกโหมดเวลาเรียนแล้ว');
   });
 
+  document.getElementById('setting-music-mode')?.addEventListener('change', (e) => {
+    state.settings.musicMode = e.target.value;
+    persistAndSync();
+    showToast('🎵 บันทึกโหมดคลังศัพท์เพลงประจำวันแล้ว!');
+  });
+
+  document.getElementById('apply-custom-bgm-btn')?.addEventListener('click', () => {
+    const raw = document.getElementById('setting-custom-bgm-url')?.value?.trim() || '';
+    const target = raw || 'gdssxLx7ofs';
+    const id = lofiPlayer.setCustomYouTubeUrl(target);
+    if (!id) {
+      showToast('❌ ลิงก์ YouTube ไม่ถูกต้อง ลองวางลิงก์เต็มหรือ Video ID 11 ตัวครับ');
+      return;
+    }
+    state.settings.lofiTrack = 'yt_custom';
+    state.settings.lofiYoutubeId = id;
+    persistAndSync();
+    if (!lofiPlayer.getState().playing) {
+      lofiPlayer.start();
+    }
+    showToast('🎧 บันทึกและเปิดลิงก์ YouTube BGM โปรดของคุณแล้ว!');
+  });
+
   document.getElementById('apply-jump-day')?.addEventListener('click', () => {
     const val = Math.max(1, Math.min(360, Number(document.getElementById('setting-jump-day')?.value) || 1));
     state.currentDay = val;
@@ -3137,7 +3711,7 @@ function setupLofiControls() {
       ytDock.hidden = !(st.playing && st.isYouTube);
     }
     if (ytTitleEl) {
-      ytTitleEl.textContent = st.youtubeId === 'gdssxLx7ofs' ? '🎧 STUDY WITH MIKU' : '🎧 YouTube Lofi';
+      ytTitleEl.textContent = st.track?.label || '🎧 YouTube BGM';
     }
   };
 
@@ -3176,28 +3750,37 @@ function setupLofiControls() {
     ytMinBtn.title = min ? 'แสดงจอวิดีโอ' : 'ซ่อนจอวิดีโอ (เพลงยังเล่นต่อ)';
   });
 
-  ytChangeBtn?.addEventListener('click', () => {
+  const promptCustomYouTubeBgm = () => {
     const input = prompt(
-      'วางลิงก์ YouTube Lofi ที่ต้องการ (หรือเว้นว่างเพื่อกลับเป็น STUDY WITH MIKU):',
+      'วางลิงก์ YouTube เพลง/Lofi โปรดที่ต้องการเปิดคลอ (หรือเว้นว่างเพื่อใช้ STUDY WITH MIKU):',
       `https://www.youtube.com/watch?v=${lofiPlayer.getActiveYouTubeId()}`
     );
-    if (input === null) return;
+    if (input === null) return false;
     const target = input.trim() || 'gdssxLx7ofs';
     const id = lofiPlayer.setCustomYouTubeUrl(target);
     if (!id) {
       showToast('❌ ลิงก์ YouTube ไม่ถูกต้อง');
-      return;
+      return false;
     }
-    state.settings.lofiTrack = 'yt_miku';
+    state.settings.lofiTrack = 'yt_custom';
     state.settings.lofiYoutubeId = id;
     saveLocalState(state);
-    showToast('🎧 เปลี่ยนคลิป YouTube Lofi เรียบร้อยแล้ว!');
-  });
+    showToast('🎧 เปลี่ยนคลิป YouTube BGM โปรดเรียบร้อยแล้ว!');
+    return true;
+  };
+
+  ytChangeBtn?.addEventListener('click', promptCustomYouTubeBgm);
 
   const handleTrackChange = (trackId) => {
+    if (trackId === 'yt_custom' && (!state.settings.lofiYoutubeId || state.settings.lofiYoutubeId === 'gdssxLx7ofs')) {
+      const ok = promptCustomYouTubeBgm();
+      if (ok) return;
+    }
     lofiPlayer.setTrack(trackId);
     state.settings.lofiTrack = trackId;
     saveLocalState(state);
+    const st = lofiPlayer.getState();
+    showToast(`🎵 สลับ BGM เป็น ${st.track.name}`);
   };
   document.getElementById('lofi-track-side')?.addEventListener('change', (e) => handleTrackChange(e.target.value));
   document.getElementById('lofi-track-mobile')?.addEventListener('change', (e) => handleTrackChange(e.target.value));
@@ -3401,15 +3984,15 @@ function closeInAppSong({ allowResumeLofi = true } = {}) {
   }
 }
 
-function playInAppSong({ videoId, itemId = null, word = '', title, ytUrl } = {}) {
+function playInAppSong({ videoId, itemId = null, word = '', title, ytUrl, forceStartSec = null, alwaysPlay = false } = {}) {
   if (!videoId) return;
 
   const itemKey = normalizeVocaloidItemId(itemId);
   const tsInfo = getEffectiveSongTimestamp(itemKey);
-  const startSec = tsInfo.seconds;
+  const startSec = typeof forceStartSec === 'number' && Number.isFinite(forceStartSec) ? Math.floor(forceStartSec) : tsInfo.seconds;
 
-  // Clicking the exact same playing word/song toggles it off cleanly
-  if (activeSongVideoId === videoId && (!itemKey || activeSongItemId === itemKey)) {
+  // Clicking the exact same playing word/song toggles it off cleanly (unless alwaysPlay for quiz/chorus replay)
+  if (!alwaysPlay && activeSongVideoId === videoId && (!itemKey || activeSongItemId === itemKey)) {
     closeInAppSong({ allowResumeLofi: true });
     return;
   }
@@ -3675,11 +4258,11 @@ async function init() {
     });
   });
 
-  // Theme & Romaji toggles
+  // Theme & Romaji toggles (cycles light -> dark -> miku -> ado)
   const toggleTheme = () => {
-    state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
-    applyTheme();
-    persistAndSync();
+    const cur = THEME_META[state.settings.theme] ? state.settings.theme : 'light';
+    const next = THEME_CYCLE[(THEME_CYCLE.indexOf(cur) + 1) % THEME_CYCLE.length];
+    setOshiTheme(next);
   };
   document.getElementById('toggle-theme-side')?.addEventListener('click', toggleTheme);
   document.getElementById('toggle-theme-mobile')?.addEventListener('click', toggleTheme);

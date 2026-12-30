@@ -119,7 +119,7 @@ const MILESTONE_DAYS = {
   360: 'GRADUATION! พร้อมบินไปเที่ยวญี่ปุ่นอย่างมั่นใจเต็มร้อย!',
 };
 
-export function getDayLesson(dayNum) {
+export function getDayLesson(dayNum, musicMode = 'mix') {
   const day = Math.max(1, Math.min(360, Number(dayNum) || 1));
   const phase = getPhaseForDay(day);
   const week = Math.ceil(day / 7);
@@ -311,8 +311,8 @@ export function getDayLesson(dayNum) {
     }));
   }
 
-  // Daily Vocaloid / Hatsune Miku song vocabulary & memorable phrases (3 fresh items/day)
-  const vocaloidItems = getVocaloidForDay(day, 3);
+  // Daily Vocaloid × Ado song vocabulary & memorable phrases (3 fresh items/day)
+  const vocaloidItems = getVocaloidForDay(day, 3, musicMode);
 
   // Enrich shadowing with 2 memorable Vocaloid song hooks so speaking practice is longer & more fun
   const combinedShadowing = [
